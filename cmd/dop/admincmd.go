@@ -520,7 +520,25 @@ func runAdminSessionDaemon(args []string) int {
 
 // readPassphrase reads a passphrase from the TTY without echo, or from
 // stdin if fromStdin is set.
+// errNoTTY: a passphrase prompt with no terminal to read it from (dop-clw).
+// term.ReadPassword on a pipe or /dev/null fails with ENODEV
+// ("operation not supported by device"), which tells the operator nothing.
+var errNoTTY = fmt.Errorf("no terminal to read the passphrase from — run this in a terminal, or pass --passphrase-stdin")
+
+// passphraseInput fails with errNoTTY when a prompt could not be
+// answered: no --passphrase-stdin and stdin is not a terminal. Commands
+// that talk to the network before they prompt call it up front.
+func passphraseInput(fromStdin bool) error {
+	if fromStdin || term.IsTerminal(int(os.Stdin.Fd())) {
+		return nil
+	}
+	return errNoTTY
+}
+
 func readPassphrase(prompt string, fromStdin bool) (string, error) {
+	if err := passphraseInput(fromStdin); err != nil {
+		return "", err
+	}
 	if fromStdin {
 		var buf strings.Builder
 		b := make([]byte, 1)

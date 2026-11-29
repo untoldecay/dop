@@ -52,6 +52,8 @@ func runPhone(args []string) int {
 		return runPhoneRemove(args[1:])
 	case "test":
 		return runPhoneTest(args[1:])
+	case "__store-pairing":
+		return runPhoneStorePairing()
 	case "help", "-h", "--help":
 		fmt.Println(phoneUsage)
 		return 0
@@ -63,27 +65,11 @@ func runPhone(args []string) int {
 // phoneRelayURL: --relay, else DOP_PHONE_RELAY, else the phone_relay
 // preference.
 func phoneRelayURL(paths *config.Paths, flagVal string) string {
-	if flagVal != "" {
-		return strings.TrimRight(flagVal, "/")
-	}
-	if v := os.Getenv("DOP_PHONE_RELAY"); v != "" {
-		return strings.TrimRight(v, "/")
-	}
-	return strings.TrimRight(userprefs.Load(paths).PhoneRelay, "/")
+	return phone.RelayURL(flagVal, userprefs.Load(paths).PhoneRelay)
 }
 
 // phoneVaultLabel names this admin Mac / vault on the phone's cards.
-func phoneVaultLabel() string {
-	if v := os.Getenv("DOP_PHONE_VAULT_LABEL"); v != "" {
-		return v
-	}
-	h, _ := os.Hostname()
-	h = strings.TrimSuffix(h, ".local")
-	if h == "" {
-		h = "dop"
-	}
-	return h
-}
+func phoneVaultLabel() string { return phone.VaultLabel() }
 
 // findPhone resolves an id, an id prefix or a name (case-insensitive).
 func findPhone(v *vault.Vault, ref string) (string, vault.Phone, error) {
@@ -148,6 +134,11 @@ func runPhonePair(args []string) int {
 	_ = fs.Parse(args)
 	fail := func(err error) int { fmt.Fprintf(os.Stderr, "dop phone pair: %v\n", err); return 1 }
 
+	// The approval passphrase is asked after the phone answers: check
+	// it can be asked at all before opening a slot (dop-clw).
+	if err := passphraseInput(*fromStdin); err != nil {
+		return fail(err)
+	}
 	paths, _ := config.Resolve()
 	relayURL := phoneRelayURL(paths, *relayFlag)
 	if relayURL == "" {
@@ -160,61 +151,37 @@ func runPhonePair(args []string) int {
 	if !approval.Configured(paths) {
 		return fail(errors.New("no approval passphrase set — run `dop admin set-approval`"))
 	}
-	relay := phone.NewRelay(relayURL)
-	ctx := context.Background()
-	pairID, secret := phone.NewPairing()
-	if _, err := relay.CreatePairing(ctx, pairID); err != nil {
-		return fail(fmt.Errorf("open a pairing slot on %s: %w", relayURL, err))
-	}
 	signer, err := adminCardSigner(client)
 	if err != nil {
 		return fail(err)
 	}
-	link := phone.PairLink(relayURL, pairID, secret, phoneVaultLabel(), signer.pub)
+	ctx := context.Background()
+	sess, err := phone.StartPairing(ctx, relayURL, phoneVaultLabel(), signer.pub)
+	if err != nil {
+		return fail(err)
+	}
 	fmt.Fprintln(os.Stderr, "Scan with DOP on your iPhone (or paste the link into the app):")
 	fmt.Fprintln(os.Stderr)
-	qrterminal.GenerateHalfBlock(link, qrterminal.L, os.Stderr)
+	qrterminal.GenerateHalfBlock(sess.Link, qrterminal.L, os.Stderr)
 	fmt.Fprintln(os.Stderr)
-	fmt.Fprintf(os.Stderr, "link: %s\n", link)
+	fmt.Fprintf(os.Stderr, "link: %s\n", sess.Link)
 	fmt.Fprintln(os.Stderr, "waiting for the phone…")
 
 	refuse := func(err error) int {
-		_ = relay.ConfirmPairing(ctx, pairID, false)
+		_ = sess.Confirm(ctx, false)
 		return fail(err)
 	}
-	var resp *phone.PairResponse
-	deadline := time.Now().Add(*wait)
-	for resp == nil {
-		if time.Now().After(deadline) {
-			return fail(errors.New("no phone answered in time — run it again"))
-		}
-		p, err := relay.GetPairing(ctx, pairID)
-		var ae *phone.APIError
-		switch {
-		case errors.Is(err, phone.ErrGone) || (errors.As(err, &ae) && ae.Status == 404):
-			return fail(errors.New("the pairing slot expired — run it again"))
-		case err != nil:
-			fmt.Fprintf(os.Stderr, "  (relay: %v — retrying)\n", err)
-		case p.State == "responded" && p.Response != nil:
-			resp = p.Response
-			continue
-		case p.State == "confirmed" || p.State == "rejected":
-			return fail(fmt.Errorf("pairing slot already %s", p.State))
-		}
-		time.Sleep(envDuration("DOP_PHONE_POLL", time.Second))
+	resp, err := sess.Wait(ctx, time.Now().Add(*wait), envDuration("DOP_PHONE_POLL", time.Second), func(err error) {
+		fmt.Fprintf(os.Stderr, "  (relay: %v — retrying)\n", err)
+	})
+	if err != nil {
+		return fail(err)
 	}
-
-	keys, err := resp.Verify(pairID, secret)
+	keys, err := sess.Verify(resp)
 	if err != nil {
 		return refuse(err)
 	}
-	label := phone.Printable(resp.Name)
-	if *name != "" {
-		label = *name
-	}
-	if label == "" {
-		label = "iPhone"
-	}
+	label := phone.Label(resp, *name)
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintf(os.Stderr, "Phone:        %s\n", label)
 	fmt.Fprintf(os.Stderr, "Device id:    %s\n", resp.DeviceID)
@@ -223,14 +190,27 @@ func runPhonePair(args []string) int {
 	if err := approvalGate(paths, *fromStdin, 3); err != nil {
 		return refuse(err)
 	}
+	if err := storePairedPhone(client, paths, sess.RelayURL, label, resp, keys); err != nil {
+		return refuse(err)
+	}
+	if err := sess.Confirm(ctx, true); err != nil {
+		fmt.Fprintf(os.Stderr, "dop phone pair: stored, but the relay did not take the confirmation (%v) — the phone may show it as pending\n", err)
+	}
+	fmt.Fprintf(os.Stderr, "dop phone pair: paired %s (%s). Try it: dop phone test\n", label, resp.DeviceID)
+	return 0
+}
 
+// storePairedPhone saves a verified phone in the vault and audits it.
+// Callers have checked the approval passphrase; the relay is confirmed
+// after it (or refused when it fails).
+func storePairedPhone(client *admin.Client, paths *config.Paths, relayURL, label string, resp *phone.PairResponse, keys phone.PairedKeys) error {
 	v, vaultPath, err := loadVaultViaDaemon(client, paths)
 	if err != nil {
-		return refuse(err)
+		return err
 	}
 	st, err := client.Status()
 	if err != nil {
-		return refuse(err)
+		return err
 	}
 	if v.Phones == nil {
 		v.Phones = map[string]vault.Phone{}
@@ -239,14 +219,41 @@ func runPhonePair(args []string) int {
 	v.Phones[resp.DeviceID] = vault.Phone{Name: label, SigningPub: resp.SigningPub, AgreementPub: resp.AgreementPub,
 		RelayURL: relayURL, InboxToken: resp.InboxToken, PairedAt: time.Now().UTC().Truncate(time.Second), PairedBy: st.AdminPubkey}
 	if err := saveVaultViaDaemon(client, paths, vaultPath, v); err != nil {
-		return refuse(err)
-	}
-	if err := relay.ConfirmPairing(ctx, pairID, true); err != nil {
-		fmt.Fprintf(os.Stderr, "dop phone pair: stored, but the relay did not take the confirmation (%v) — the phone may show it as pending\n", err)
+		return err
 	}
 	audit.Append(paths, audit.Event{Kind: audit.EventPhonePaired, Subject: label,
 		Extra: map[string]string{"device_id": resp.DeviceID, "fingerprint": keys.Fingerprint, "relay": relayURL, "replaced": fmt.Sprint(replaced)}})
-	fmt.Fprintf(os.Stderr, "dop phone pair: paired %s (%s). Try it: dop phone test\n", label, resp.DeviceID)
+	return nil
+}
+
+// runPhoneStorePairing is the TUI's save step (hidden): stdin is the
+// approval passphrase, a newline, then a phoneStoreReq. It checks the
+// passphrase and the response, stores the phone; the TUI confirms the
+// relay itself once this succeeds (and refuses it when the operator
+// gives up).
+func runPhoneStorePairing() int {
+	fail := func(err error) int { fmt.Fprintf(os.Stderr, "dop phone pair: %v\n", err); return 1 }
+	paths, _ := config.Resolve()
+	client, err := requireAdminSession(paths)
+	if err != nil {
+		return fail(err)
+	}
+	if err := approvalGate(paths, true, 1); err != nil {
+		return fail(err)
+	}
+	var req phone.StoreRequest
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		return fail(fmt.Errorf("pairing request: %w", err))
+	}
+	keys, err := req.Response.Verify(req.PairID, req.Secret)
+	if err != nil {
+		return fail(err)
+	}
+	label := phone.Label(&req.Response, req.Name)
+	if err := storePairedPhone(client, paths, strings.TrimRight(req.RelayURL, "/"), label, &req.Response, keys); err != nil {
+		return fail(err)
+	}
+	fmt.Println(req.Response.DeviceID)
 	return 0
 }
 
@@ -310,6 +317,9 @@ func runPhoneRemove(args []string) int {
 	if len(pos) != 1 {
 		fmt.Fprintln(os.Stderr, "usage: dop phone remove <id|name>")
 		return 2
+	}
+	if err := passphraseInput(*fromStdin); err != nil {
+		return fail(err)
 	}
 	paths, _ := config.Resolve()
 	client, err := requireAdminSession(paths)
