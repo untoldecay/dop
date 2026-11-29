@@ -100,12 +100,12 @@ git fetch origin 2>&1 | tail -1
 BEHIND=$(git rev-list --count HEAD..origin/main 2>/dev/null || echo 0)
 (( BEHIND > 0 )) || fail "test setup: M2 should be behind M1 again"
 
-pkill -9 -f "dop admin __session-daemon.*homeB" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/homeB/" 2>/dev/null || true
 sleep 1
 echo -n "$PASS" | DOP_NO_AUTO_PULL=1 HOME="$HOME_B" "$DOP" admin login --passphrase-stdin >/dev/null
 BEHIND_AFTER=$(git rev-list --count HEAD..origin/main 2>/dev/null || echo 0)
 (( BEHIND_AFTER == BEHIND )) || fail "DOP_NO_AUTO_PULL should have skipped the pull (before=$BEHIND after=$BEHIND_AFTER)"
 pass "DOP_NO_AUTO_PULL=1 skips login pull"
 
-pkill -9 -f "dop admin __session-daemon" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/" 2>/dev/null || true  # this test's daemons only (dop-y20)
 echo "V1.10.3 auto-sync e2e: PASS"

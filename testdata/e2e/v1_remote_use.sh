@@ -7,7 +7,10 @@
 #   [A1] the request shows in approve-remote --list; wrong passphrase refused
 #   [A2] approve with a 10m lease → [B1] gets export DOP_TOKEN
 #   [B2] the lease bearer execs with the right env; it is NOT the portable bearer
-#   [B3] a second dop use reuses the lease (no new request) — v1.21 lease cache
+#   [B2] the lease bundle carries the operator's notes in clear (dop-spw rc8)
+#   [B3] a second dop use reuses the lease (no new request) — v1.21 lease cache;
+#        the token file's expires_at is the lease end (dop-spw rc4)
+#   [B4] a lease within 2 min of its end is not reused: dop use asks again (dop-spw rc3/rc8)
 #   [A3] a 1s lease → expired lease refused on exec
 #   [A4] runs with a server copy behind the team — the request must still land (rc2 bug 1)
 #   [A4] reject → the waiting server exits non-zero
@@ -33,7 +36,7 @@ A_VAULT="$A/Library/Application Support/dop/vault"
 cat > "$A_VAULT/vault.yaml" <<'YAML'
 schema_version: v1
 integrations:
-  notion: {metadata: {u: "1"}, tokens: {read: {value: "ntn_leased_secret"}}}
+  notion: {metadata: {u: "1"}, tokens: {read: {value: "ntn_leased_secret", scope_note: "read-only", note: "pages under Projects only"}}}
 grants:
   notion.read: {integration: notion, token: read, env_prefix: N}
 YAML
@@ -70,6 +73,14 @@ out=$(HOME="$B" DOP_TOKEN="$LEASE" "$DOP" exec --agent-name buzz-reader -- sh -c
 echo "$out" | grep -q "N_TOKEN=ntn_leased_secret" || { echo "$out"; fail "lease exec missing env"; }
 a pull >/dev/null 2>&1; ls "$A_VAULT/pending-use"/*.json >/dev/null 2>&1 && fail "request/lease files not consumed"
 pass "lease execs; request consumed"
+# The notes are hints, not secrets: a fresh lease bundle carries them and
+# captured exec output shows them in clear, each on its own credential,
+# while the secret itself stays masked.
+out=$(HOME="$B" DOP_TOKEN="$LEASE" "$DOP" exec --agent-name buzz-reader -- env 2>/dev/null)
+echo "$out" | grep -qx "N_SCOPE_NOTE=read-only" || { echo "$out" | grep "^N_"; fail "N_SCOPE_NOTE not in clear in the lease env"; }
+echo "$out" | grep -qx "N_NOTE=pages under Projects only" || { echo "$out" | grep "^N_"; fail "N_NOTE not in clear in the lease env"; }
+echo "$out" | grep -qx "N_TOKEN=‹N_TOKEN›" || { echo "$out" | grep "^N_"; fail "lease secret not masked in captured output"; }
+pass "lease env shows N_SCOPE_NOTE / N_NOTE in clear, the secret masked"
 
 echo "=== [B3] a second dop use reuses the lease — no new request"
 b use cam-shell --remote --agent-name buzz-reader >"$WORKROOT/reuse.out" 2>"$WORKROOT/reuse.err" || { cat "$WORKROOT/reuse.err"; fail "reuse exited non-zero"; }
@@ -87,9 +98,28 @@ out=$(HOME="$B" DOP_TOKEN_FILE="$TOKF" "$DOP" exec --agent-name buzz-reader -- s
 echo "$out" | grep -q "N_TOKEN=ntn_leased_secret" || { cat "$WORKROOT/tokf-exec.err"; fail "exec ignores DOP_TOKEN_FILE written by dop use"; }
 EXP=$(sed -n 's/.*"expires_at": *"\([^"]*\)".*/\1/p' "$TOKF")
 EXP_S=$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$EXP" +%s 2>/dev/null || date -u -d "$EXP" +%s)
-(( EXP_S - $(date +%s) <= 600 )) || fail "token file expires_at ($EXP) is beyond the 10m lease"
+LEFT=$(( EXP_S - $(date +%s) ))
+# Approved for 10m a few seconds ago: the file ends with the lease, not +24h.
+(( LEFT <= 600 && LEFT > 480 )) || fail "token file expires_at ($EXP, ${LEFT}s left) is not the 10m lease end"
 pass "token file execs and expires with the lease"
 forget_lease() { find "$B" -type d -name leases -exec rm -rf {} + 2>/dev/null || true; }
+
+echo "=== [B4] a lease within 2 min of its end is not reused — dop use asks again"
+forget_lease
+( b use cam-shell --remote --agent-name buzz-reader >"$WORKROOT/use90.out" 2>/dev/null ) & USE90=$!
+for i in $(seq 1 30); do a pull >/dev/null 2>&1 || true; ls "$A_VAULT/pending-use"/*.json >/dev/null 2>&1 && break; sleep 1; done
+REQ90=$(a approve-remote --list 2>&1 | sed -n 's/.*id \([0-9a-f]*\).*/\1/p' | head -1)
+echo -n "$PASS-approve" | a approve-remote --use "$REQ90" --lease 90s --passphrase-stdin >"$WORKROOT/ap90.log" 2>&1 || { cat "$WORKROOT/ap90.log"; fail "approve 90s failed"; }
+wait $USE90 || fail "server use (90s) exited non-zero"
+grep -q '^export DOP_TOKEN=' "$WORKROOT/use90.out" || fail "no 90s lease"
+( b use cam-shell --remote --agent-name buzz-reader >/dev/null 2>"$WORKROOT/use90b.err" ) & USE90B=$!
+for i in $(seq 1 30); do a pull >/dev/null 2>&1 || true; ls "$A_VAULT/pending-use"/*.json >/dev/null 2>&1 && break; sleep 1; done
+grep -q "reusing the lease" "$WORKROOT/use90b.err" && { cat "$WORKROOT/use90b.err"; fail "reused a lease with < 2 min left"; }
+REQ90B=$(a approve-remote --list 2>&1 | sed -n 's/.*id \([0-9a-f]*\).*/\1/p' | head -1)
+[[ -n "$REQ90B" ]] || { cat "$WORKROOT/use90b.err"; fail "no new request staged for a lease about to end"; }
+a approve-remote --use "$REQ90B" --reject >/dev/null 2>&1 || fail "reject (90s re-ask) failed"
+if wait $USE90B; then fail "re-ask exited 0 after a reject"; fi
+pass "lease with 90s left not reused; a new request was staged"
 
 echo "=== [A3] a 1s lease expires"
 forget_lease

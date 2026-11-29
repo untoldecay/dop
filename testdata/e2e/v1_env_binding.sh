@@ -75,5 +75,5 @@ echo "=== [7] env audit event recorded"
 grep -q '"event":"env"' "$LOG" 2>/dev/null || fail "no env audit event after successful call"
 pass "env audit event present"
 
-pkill -9 -f "dop admin __session-daemon" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/" 2>/dev/null || true  # this test's daemons only (dop-y20)
 echo "V1.9.7 env-binding e2e: PASS"

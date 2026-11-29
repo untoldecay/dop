@@ -63,7 +63,8 @@ if echo "$LIST_OUT" | grep -q "subject=alpha"; then
     fail "default list must NOT show revoked alpha"
 fi
 echo "$LIST_OUT" | grep -q "subject=beta" || { echo "$LIST_OUT"; fail "list didn't show active beta"; }
-echo "$LIST_OUT" | grep -q "revoked hidden" || fail "no revoked-hidden footer hint"
+# v1.21 (a3cc045): expired leases hide too, so the footer says "revoked or expired hidden".
+echo "$LIST_OUT" | grep -q "revoked or expired hidden" || { echo "$LIST_OUT"; fail "no revoked-hidden footer hint"; }
 pass "default list hides revoked + surfaces hint"
 
 echo "=== [6] token list --all shows both"
@@ -88,5 +89,5 @@ if (( COMMITS4 != COMMITS3 )); then
 fi
 pass "DOP_NO_AUTO_PUSH=1 skips push"
 
-pkill -9 -f "dop admin __session-daemon" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/" 2>/dev/null || true  # this test's daemons only (dop-y20)
 echo "V1.9.11 list + autopush e2e: PASS"
