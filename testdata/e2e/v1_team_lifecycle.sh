@@ -21,9 +21,12 @@ echo -n "$PASS" | "$DOP" admin login --passphrase-stdin >/dev/null
 "$DOP" integration add --name notion --token "read=ntn_ro_X:read-only" >/dev/null 2>&1
 
 echo "=== [2] team add-key"
-TEAM_KEY="$WORKROOT/teammate.age"
-age-keygen -o "$TEAM_KEY" 2>/dev/null
-TEAM_PUB=$(grep '^# public key:' "$TEAM_KEY" | awk '{print $NF}')
+# The teammate is a second admin: its own `dop admin init` (in its own HOME)
+# prints the age recipient it would hand over. dop encrypts in-process since
+# v1.20 (no sops/age binaries), so the suite must not need age-keygen.
+TEAM_OUT=$(printf "%s\n%s\n" "$PASS" "$PASS-approve" | HOME="$WORKROOT/teammate-home" "$DOP" admin init --passphrase-stdin 2>&1)
+TEAM_PUB=$(echo "$TEAM_OUT" | awk -F': ' '/age recipient/ {print $2}' | tr -d ' ')
+[[ "$TEAM_PUB" == age1* ]] || { echo "$TEAM_OUT"; fail "no age recipient from the teammate's admin init"; }
 "$DOP" team add-key --name teammate --pubkey "$TEAM_PUB" --note "e2e test" 2>&1 | tail -3
 pass "add-key succeeded"
 

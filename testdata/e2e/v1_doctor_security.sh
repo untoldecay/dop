@@ -44,7 +44,10 @@ integrations:
 grants:
   notion.read: {integration: notion, token: read, env_prefix: N}
 EOF
-"$DOP" token issue --no-bind --grants notion.read --name doctortest >/dev/null 2>&1
+# The scripted approval passphrase: without it the print-approval gate opens a
+# native dialog (or a web page) and waits ~5 min for someone to answer.
+DOP_APPROVAL_PASSPHRASE="$PASS-approve" "$DOP" token issue --no-bind --grants notion.read --name doctortest >/dev/null 2>&1 \
+    || fail "token issue failed"
 out=$("$DOP" doctor 2>&1)
 echo "$out" | grep -q "vault:sidecars.*matched" || { echo "$out"; fail "sidecar consistency not reported"; }
 echo "$out" | grep -q "vault:trust.*1 admin" || fail "trust file not detected"

@@ -6,6 +6,7 @@
 #   [3] protected integration rename refused when not owner (positive-only here)
 #   [4] audit event integration_renamed carries old/new/referrers
 #   [5] target name collision refused
+#   (current numbering: [2] collision, [3] audit, [4] same-key no-op, [5] case-only rename)
 
 set -euo pipefail
 
@@ -68,10 +69,18 @@ grep '"event":"integration_renamed"' "$AUDIT" | grep -q '"referrers":"2"' \
 pass "audit event complete"
 
 echo "=== [4] no-op rename to same normalized key"
-if ! "$DOP" integration rename --from newname --to NewName 2>&1 | grep -qi "nothing to do"; then
-    # When the normalized key is the same, we no-op (return 0 with hint).
-    fail "same-normalized-key rename should no-op"
-fi
+# Since v1.14.0-rc6c names keep the operator's case ("NewName" is its own
+# key), so only separator / whitespace noise normalizes to the same key.
+out=$("$DOP" integration rename --from newname --to " newname!" 2>&1) || { echo "$out"; fail "same-key rename exited non-zero"; }
+echo "$out" | grep -qi "nothing to do" || { echo "$out"; fail "same-normalized-key rename should no-op"; }
 pass "same-normalized-key is a no-op"
+
+echo "=== [5] a case-only rename is a real rename (rc6c S6), grants follow"
+"$DOP" integration rename --from newname --to NewName >/dev/null 2>&1 || fail "case-only rename failed"
+for g in oldname.api oldname.other; do
+    out=$("$DOP" grant show "$g" --json 2>&1)
+    echo "$out" | grep -q '"integration":"NewName"' || { echo "$out"; fail "grant $g not rewritten to NewName"; }
+done
+pass "case-only rename applied"
 
 echo "✓ v1.14.0-rc3 Phase 5 e2e passed"

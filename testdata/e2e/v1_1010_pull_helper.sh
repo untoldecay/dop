@@ -117,5 +117,5 @@ git fetch origin 2>&1 | tail -1
 HOME="$HOME_B" "$DOP" pull --take-theirs 2>&1 | tail -1 | grep -q "team" || fail "--take-theirs alias should still work"
 pass "--take-theirs still accepted as alias for --keep-team"
 
-pkill -9 -f "dop admin __session-daemon" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/" 2>/dev/null || true  # this test's daemons only (dop-y20)
 echo "V1.10.1 pull helper e2e: PASS"

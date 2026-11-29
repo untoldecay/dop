@@ -106,13 +106,14 @@ pass "last-admin removal refused"
 
 echo "=== [9] dop team remove refuses self (with 2 admins registered)"
 # Register a second admin so the last-admin guard doesn't trigger first.
-# Need a real-looking age recipient — generate one via age-keygen if
-# available, else synthesise a plausible one.
-if command -v age-keygen >/dev/null 2>&1; then
-    TEAMMATE_AGE=$(age-keygen 2>/dev/null | awk -F': ' '/public key/ {print $2}')
-else
-    TEAMMATE_AGE="age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqcv3aze"
-fi
+# Need a real age recipient: the vault is re-encrypted for it. The teammate's
+# own `dop admin init` (own HOME) prints one — no age-keygen needed (dop
+# encrypts in-process since v1.20; the old synthetic fallback was not a valid
+# X25519 recipient, so add-key failed wherever age-keygen was missing — dop-cyr).
+TEAMMATE_AGE=$(printf "%s\n%s\n" "teammate-pass-long-enough" "teammate-pass-long-enough-approve" \
+    | HOME="$WORKROOT/teammate-home" "$DOP" admin init --passphrase-stdin 2>&1 \
+    | awk -F': ' '/age recipient/ {print $2}' | tr -d ' ')
+[[ "$TEAMMATE_AGE" == age1* ]] || fail "no age recipient from the teammate's admin init"
 "$DOP" team add-key --name teammate --pubkey "$TEAMMATE_AGE" --ed25519 aabbccddeeff --note peer >/dev/null 2>&1
 "$DOP" team list 2>&1 | grep -q teammate || fail "team add-key failed (age $TEAMMATE_AGE)"
 out=$("$DOP" team remove --name "$(hostname)" --force 2>&1 || true)
