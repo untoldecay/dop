@@ -45,6 +45,7 @@ type approvalWatcher struct {
 	reask      time.Duration        // a dialog nobody answered comes back after this
 	closeEvery time.Duration        // while a dialog is up, how often to check it was answered elsewhere
 	report     func(string)         // what `dop admin status` shows for the watcher
+	phone      *phoneBridge         // forwards questions to paired phones; nil = off
 	tally      struct {
 		asked int
 		last  string
@@ -93,6 +94,7 @@ func newApprovalWatcher(paths *config.Paths) *approvalWatcher {
 		}
 		return nil
 	}
+	w.phone = newPhoneBridge(paths, func(args []string, stdin string) error { return w.run(args, stdin) })
 	return w
 }
 
@@ -120,6 +122,11 @@ type pendingQuestion struct {
 	card  approvalcard.Card
 	lease bool
 	args  func(choice string) []string // approve command, choice = lease duration
+	// deviceArgs is the same approve command with a phone's signed
+	// decision file instead of the passphrase; rejectArgs drops the
+	// request (a phone said no).
+	deviceArgs func(choice, file string) []string
+	rejectArgs []string
 }
 
 // scan lists the unanswered, unexpired questions in the vault repo.
@@ -151,6 +158,10 @@ func (w *approvalWatcher) scan() []pendingQuestion {
 				args: func(choice string) []string {
 					return []string{"approve-remote", "--use", id, "--lease", choice, "--passphrase-stdin"}
 				},
+				deviceArgs: func(choice, file string) []string {
+					return []string{"approve-remote", "--use", id, "--lease", choice, "--device-decision", file}
+				},
+				rejectArgs: []string{"approve-remote", "--use", id, "--reject"},
 			})
 		}
 	}
@@ -167,6 +178,10 @@ func (w *approvalWatcher) scan() []pendingQuestion {
 				args: func(string) []string {
 					return []string{"approve-remote", "--subject", subject, "--passphrase-stdin"}
 				},
+				deviceArgs: func(_, file string) []string {
+					return []string{"approve-remote", "--subject", subject, "--device-decision", file}
+				},
+				rejectArgs: []string{"approve-remote", "--subject", subject, "--reject"},
 			})
 		}
 	}
@@ -191,6 +206,10 @@ func (w *approvalWatcher) tick() {
 		w.asked = map[string]time.Time{}
 	}
 	qs := w.scan()
+	// Phones first: forward new questions, act on answers that came in.
+	if w.phone != nil && w.phone.sync(qs) {
+		qs = w.scan()
+	}
 	defer w.status(len(qs))
 	for _, q := range qs {
 		if w.seen[q.id] {
@@ -264,6 +283,11 @@ func (w *approvalWatcher) closeWhenAnswered(ctx context.Context, cancel context.
 			return
 		case <-t.C:
 			w.pull()
+			// A phone may answer while the dialog is up: acting on it
+			// takes the question off the list and this dialog closes.
+			if w.phone != nil && w.phone.outstanding() {
+				w.phone.sync(w.scan())
+			}
 			if !w.open(id) {
 				cancel()
 				return
@@ -297,6 +321,11 @@ func (w *approvalWatcher) status(pending int) {
 	s := fmt.Sprintf("on · checked %s · %d pending · %d dialog(s) shown", time.Now().Format("15:04:05"), pending, w.tally.asked)
 	if w.tally.last != "" {
 		s += " · last: " + w.tally.last
+	}
+	if w.phone != nil {
+		if l := w.phone.status(); l != "" {
+			s += " · phone: " + l
+		}
 	}
 	w.report(s)
 }

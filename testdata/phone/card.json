@@ -1,0 +1,31 @@
+{
+  "comment": "PROTOCOL §3.1. admin_seed is the 32-byte ed25519 seed (CryptoKit Curve25519.Signing.PrivateKey(rawRepresentation:)). message = \"dop-phone-card-v1\\n\" ‖ card_bytes; sig = ed25519(message). signed is the exact sealed plaintext {card, admin_pub, sig}.",
+  "admin_seed": "xt1LigbY6+ONoJYuULFlOll3Ew6NdpsT7qRzNZXKGwE=",
+  "admin_pub": "V1SgbzAYo8QDHONd5oD/opQMxeXHioyoPwk/xzV9M9g=",
+  "card_bytes": "{\"v\":1,\"request_id\":\"lease:3f9c2a1b\",\"kind\":\"lease\",\"title\":\"Lease request\",\"subject\":\"notion-sync\",\"who\":\"Outgrey-VPS-Operator (signed by its agent key)\",\"where\":\"outgrey-vps\",\"touches\":\"notion-ro, boiler-rw\",\"effect\":\"Outgrey-VPS-Operator gets a short-lived bearer with the grants of notion-sync.\",\"options\":[\"10m\",\"30m\",\"1h\"],\"default\":\"10m\",\"risk\":\"routine\",\"nonce\":\"zAHf9WPCAFrZeQqwrnkT1g==\",\"issued_at\":\"2026-11-29T14:03:00Z\",\"expires_at\":\"2026-11-29T14:18:00Z\",\"vault\":\"camille-main\"}",
+  "card": {
+    "v": 1,
+    "request_id": "lease:3f9c2a1b",
+    "kind": "lease",
+    "title": "Lease request",
+    "subject": "notion-sync",
+    "who": "Outgrey-VPS-Operator (signed by its agent key)",
+    "where": "outgrey-vps",
+    "touches": "notion-ro, boiler-rw",
+    "effect": "Outgrey-VPS-Operator gets a short-lived bearer with the grants of notion-sync.",
+    "options": [
+      "10m",
+      "30m",
+      "1h"
+    ],
+    "default": "10m",
+    "risk": "routine",
+    "nonce": "zAHf9WPCAFrZeQqwrnkT1g==",
+    "issued_at": "2026-11-29T14:03:00Z",
+    "expires_at": "2026-11-29T14:18:00Z",
+    "vault": "camille-main"
+  },
+  "message": "dop-phone-card-v1\n{\"v\":1,\"request_id\":\"lease:3f9c2a1b\",\"kind\":\"lease\",\"title\":\"Lease request\",\"subject\":\"notion-sync\",\"who\":\"Outgrey-VPS-Operator (signed by its agent key)\",\"where\":\"outgrey-vps\",\"touches\":\"notion-ro, boiler-rw\",\"effect\":\"Outgrey-VPS-Operator gets a short-lived bearer with the grants of notion-sync.\",\"options\":[\"10m\",\"30m\",\"1h\"],\"default\":\"10m\",\"risk\":\"routine\",\"nonce\":\"zAHf9WPCAFrZeQqwrnkT1g==\",\"issued_at\":\"2026-11-29T14:03:00Z\",\"expires_at\":\"2026-11-29T14:18:00Z\",\"vault\":\"camille-main\"}",
+  "sig": "wih8yeiBPdECG6T0zjgkrA6eWJRDhsSksxAqKmAoCel7SYTS3Y0gbOQf0/y0HFgXTgfU6K7QVS8Ji1KOT41ZCQ==",
+  "signed": "{\"card\":\"eyJ2IjoxLCJyZXF1ZXN0X2lkIjoibGVhc2U6M2Y5YzJhMWIiLCJraW5kIjoibGVhc2UiLCJ0aXRsZSI6IkxlYXNlIHJlcXVlc3QiLCJzdWJqZWN0Ijoibm90aW9uLXN5bmMiLCJ3aG8iOiJPdXRncmV5LVZQUy1PcGVyYXRvciAoc2lnbmVkIGJ5IGl0cyBhZ2VudCBrZXkpIiwid2hlcmUiOiJvdXRncmV5LXZwcyIsInRvdWNoZXMiOiJub3Rpb24tcm8sIGJvaWxlci1ydyIsImVmZmVjdCI6Ik91dGdyZXktVlBTLU9wZXJhdG9yIGdldHMgYSBzaG9ydC1saXZlZCBiZWFyZXIgd2l0aCB0aGUgZ3JhbnRzIG9mIG5vdGlvbi1zeW5jLiIsIm9wdGlvbnMiOlsiMTBtIiwiMzBtIiwiMWgiXSwiZGVmYXVsdCI6IjEwbSIsInJpc2siOiJyb3V0aW5lIiwibm9uY2UiOiJ6QUhmOVdQQ0FGclplUXF3cm5rVDFnPT0iLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTI5VDE0OjAzOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI2LTExLTI5VDE0OjE4OjAwWiIsInZhdWx0IjoiY2FtaWxsZS1tYWluIn0=\",\"admin_pub\":\"V1SgbzAYo8QDHONd5oD/opQMxeXHioyoPwk/xzV9M9g=\",\"sig\":\"wih8yeiBPdECG6T0zjgkrA6eWJRDhsSksxAqKmAoCel7SYTS3Y0gbOQf0/y0HFgXTgfU6K7QVS8Ji1KOT41ZCQ==\"}"
+}

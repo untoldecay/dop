@@ -47,6 +47,9 @@ type Prefs struct {
 	// ListGroupBy — how a TUI list groups its rows, keyed by list
 	// ("grants", "integrations"): "project" or "tag"; absent = by name.
 	ListGroupBy map[string]string `yaml:"list_group_by,omitempty"`
+	// PhoneRelay — base URL of the phone approver relay `dop phone pair`
+	// uses when neither --relay nor DOP_PHONE_RELAY is given.
+	PhoneRelay string `yaml:"phone_relay,omitempty"`
 }
 
 // Admin-idle-TTL presets. "never" is encoded as the sentinel

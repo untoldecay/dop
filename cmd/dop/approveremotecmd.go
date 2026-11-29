@@ -33,7 +33,18 @@ func runApproveRemote(args []string) int {
 	pfromStdin := fs.Bool("passphrase-stdin", false, "read approval passphrase from stdin")
 	use := fs.String("use", "", "v1.21 — answer a `dop use --remote` request: request id prefix or subject")
 	lease := fs.Duration("lease", 10*time.Minute, "with --use: how long the lease lives (the operator picks, never the agent; capped by the bearer's --lease-cap)")
+	deviceDecision := fs.String("device-decision", "", "a signed decision from a paired phone (JSON file) instead of the approval passphrase; re-verified against the vault")
 	_ = fs.Parse(args)
+	leaseSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "lease" {
+			leaseSet = true
+		}
+	})
+	if *deviceDecision != "" && (*pfromStdin || *reject) {
+		fmt.Fprintln(os.Stderr, "dop approve-remote: --device-decision cannot be combined with --passphrase-stdin or --reject")
+		return 2
+	}
 
 	paths, _ := config.Resolve()
 
@@ -41,7 +52,7 @@ func runApproveRemote(args []string) int {
 		return runApproveRemoteList(paths)
 	}
 	if *use != "" {
-		return runApproveRemoteUse(paths, *use, *lease, *reject, *pfromStdin)
+		return runApproveRemoteUse(paths, *use, *lease, leaseSet, *reject, *pfromStdin, *deviceDecision)
 	}
 	if *subject == "" {
 		fmt.Fprintln(os.Stderr, "usage: dop approve-remote --subject S  |  --use ID --lease 10m  |  --list")
@@ -52,7 +63,7 @@ func runApproveRemote(args []string) int {
 		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
 		return 1
 	}
-	if !approval.Configured(paths) {
+	if *deviceDecision == "" && !approval.Configured(paths) {
 		fmt.Fprintln(os.Stderr, "dop approve-remote: no approval passphrase set — run `dop admin set-approval`")
 		return 1
 	}
@@ -100,25 +111,10 @@ func runApproveRemote(args []string) int {
 	card := approvalcard.Card{Kind: approvalcard.KindRemoteClaim, Subject: match.Subject,
 		Who: "agent key " + match.EffectiveKeyType() + " " + short(match.Pubkey), Where: match.Host, Expires: match.ExpiresAt}
 	fmt.Fprintln(os.Stderr, card.Body())
-	pass, err := readPassphrase(approvalcard.Passphrase+": ", *pfromStdin)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
-		return 1
-	}
-	ok, err := approval.Verify(paths, pass)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
-		return 1
-	}
-	if !ok {
-		fmt.Fprintln(os.Stderr, "dop approve-remote: incorrect passphrase")
-		audit.Append(paths, audit.Event{
-			Kind:     audit.EventClaimDenied,
-			Subject:  match.Subject,
-			LookupID: match.LookupID,
-			Extra:    map[string]string{"reason": "remote_bad_passphrase"},
-		})
-		return 1
+	if *deviceDecision == "" {
+		if rc := remoteClaimPassphraseGate(paths, match, *pfromStdin); rc != 0 {
+			return rc
+		}
 	}
 
 	// Load vault, locate the capability record.
@@ -126,6 +122,21 @@ func runApproveRemote(args []string) int {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
 		return 1
+	}
+	// A phone's signed answer stands in for the passphrase (pairing it
+	// took the passphrase). Re-verified here against the vault — never
+	// taken on the watcher's word.
+	via := map[string]string{}
+	if *deviceDecision != "" {
+		d, err := verifyDeviceDecision(v, *deviceDecision, "claim:"+match.LookupID, nil, match.RequestedAt, match.ExpiresAt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
+			audit.Append(paths, audit.Event{Kind: audit.EventClaimDenied, Subject: match.Subject, LookupID: match.LookupID,
+				Extra: map[string]string{"reason": "remote_bad_device_decision", "device_id": d.DeviceID}})
+			return 1
+		}
+		via = map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method}
+		fmt.Fprintf(os.Stderr, "approved on phone %s (%s)\n", v.Phones[d.DeviceID].Name, d.DeviceID)
 	}
 	crec, ok := v.Capabilities[match.CapabilityID]
 	if !ok {
@@ -225,13 +236,46 @@ func runApproveRemote(args []string) int {
 		Subject:  match.Subject,
 		LookupID: match.LookupID,
 		Actor:    match.Pubkey,
-		Extra:    map[string]string{"remote": "true", "host": match.Host, "generation": fmt.Sprintf("%d", match.NewGeneration)},
+		Extra:    withVia(map[string]string{"remote": "true", "host": match.Host, "generation": fmt.Sprintf("%d", match.NewGeneration)}, via),
 	})
 
 	fmt.Fprintf(os.Stderr, "dop approve-remote: approved %s (agent %s can now `dop pull` + exec)\n",
 		match.Subject, match.Host)
 	_ = hex.EncodeToString // keep import
 	return 0
+}
+
+// remoteClaimPassphraseGate asks and checks the approval passphrase for
+// a remote claim; non-zero = refused.
+func remoteClaimPassphraseGate(paths *config.Paths, match *remoteclaim.Request, fromStdin bool) int {
+	pass, err := readPassphrase(approvalcard.Passphrase+": ", fromStdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
+		return 1
+	}
+	ok, err := approval.Verify(paths, pass)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
+		return 1
+	}
+	if !ok {
+		fmt.Fprintln(os.Stderr, "dop approve-remote: incorrect passphrase")
+		audit.Append(paths, audit.Event{
+			Kind:     audit.EventClaimDenied,
+			Subject:  match.Subject,
+			LookupID: match.LookupID,
+			Extra:    map[string]string{"reason": "remote_bad_passphrase"},
+		})
+		return 1
+	}
+	return 0
+}
+
+func withVia(m, via map[string]string) map[string]string {
+	for k, v := range via {
+		m[k] = v
+	}
+	return m
 }
 
 // runRejectRemote drops a staged remote claim: pending files removed,

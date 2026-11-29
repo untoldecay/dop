@@ -11,6 +11,7 @@ Every `dop` command, grouped by what you're trying to do. Bare `dop` launches th
 - [Grants](#grants) — `add`, `list`, `show`, `rename`, `remove`
 - [Tokens](#tokens-bearers) — `issue`, `list`, `show`, `revoke`, `prune`, `repin`, `reseal`, `add-grant`, `remove-grant`, `rotate`
 - [Claim + approval](#claim--approval) — `claim`, `pending`, `approve`, `reject`, `approve-remote`
+- [Phone approver](#phone-approver) — `phone pair`, `phone list`, `phone remove`, `phone test`
 - [Agent keys](#agent-keys) — `list`, `info`, `migrate`, `sweep`, `delete`
 - [Execution plane](#execution-plane) — `exec`, `whoami`, `env`
 - [Team](#team) — `invite`, `add-key`, `list`, `remove`
@@ -661,6 +662,7 @@ dop approve-remote --subject <S> [--passphrase-stdin]
 dop approve-remote --subject <S> --reject
 dop approve-remote --use <id|subject> --lease 10m [--passphrase-stdin]
 dop approve-remote --use <id|subject> --reject
+dop approve-remote --subject <S> | --use <id> --device-decision FILE
 dop approve-remote --list
 ```
 
@@ -672,6 +674,52 @@ dop approve-remote --list
 | `--use` | "" | Answer a lease request, by id prefix or subject. Mints a fresh unbound bearer with the portable bearer's grants, sealed to the server's one-shot key. |
 | `--lease` | 10m | With `--use`: how long the lease lives. Clamped to the bearer's `--lease-cap`. The TUI offers 10 min / 30 min / 1 h. |
 | `--passphrase-stdin` | false | Read passphrase from stdin. |
+| `--device-decision` | "" | A paired phone's signed answer (JSON) instead of the passphrase. Checked here against the vault: the phone is paired, the signature verifies with its key, the request id is this request, the choice is a lease option (then clamped to the cap like `--lease`), `decided_at` falls in the request's life. Must say approve. The approval watcher writes it; not with `--passphrase-stdin` or `--reject`. |
+
+---
+
+## Phone approver
+
+An iPhone running DOP can answer lease requests and remote claims. The approval watcher seals each open question to every paired phone and posts it to the phone's relay inbox; the phone shows it, you approve with Face ID, the phone signs the answer, and the watcher runs `approve-remote --device-decision` with it. The Mac still executes with the admin key; the session must be unlocked. The native dialog, the TUI and the passphrase keep working — the first answer wins, and a card answered elsewhere is taken back from the relay.
+
+A phone's signature stands in for the approval passphrase only because pairing the phone took that passphrase. Every card is signed with the admin's key (inside the session daemon); the phone learns that key from the pairing QR and drops any card it did not sign, so whoever holds the inbox token (the relay included) cannot slip in a fake question. The relay never sees a question or the keys and cannot forge an answer. A phone trusts the admin that paired it: another admin's Mac doesn't forward to it. Phones live in the encrypted vault (`phones:`); an older dop build that saves the vault drops them.
+
+`DOP_NO_PHONE=1` (in the daemon's environment) stops the forwarding. Audit events: `phone_paired`, `phone_removed`, `phone_forwarded`, `phone_decision` (`dop watch --filter phone_decision`).
+
+### `dop phone pair`
+
+Shows a QR code and a `dopphone://pair?…` link for the app (it carries this admin's public key, the card signer), waits for the phone, checks its proof, shows its name and fingerprint, asks the approval passphrase, stores it in the vault and tells the phone. Compare the fingerprint with the one on the phone before you type the passphrase.
+
+```
+dop phone pair [--relay URL] [--name LABEL] [--passphrase-stdin] [--wait 10m]
+```
+
+| Flag | Default | Description |
+|---|---|---|
+| `--relay` | `DOP_PHONE_RELAY`, else the `phone_relay` preference | Relay base URL. |
+| `--name` | the phone's own name | Label kept in the vault. |
+| `--passphrase-stdin` | false | Read the approval passphrase from stdin. |
+| `--wait` | 10m | How long to wait for the phone (the relay keeps the slot 10 minutes). |
+
+### `dop phone list`
+
+Device id, name, fingerprint, relay, when it was paired. `--json` for scripts; never the inbox token.
+
+### `dop phone remove`
+
+```
+dop phone remove <id|name> [--passphrase-stdin]
+```
+
+Asks the approval passphrase, removes the phone from the vault. Its answers stop counting at once. Delete the pairing in the app as well.
+
+### `dop phone test`
+
+```
+dop phone test [<id|name>] [--wait 5m]
+```
+
+Sends a `test` card (to every paired phone when none is named), waits for the answer, verifies it and prints the result. Nothing is approved.
 
 ---
 
@@ -919,6 +967,9 @@ dop credential-helper remove --host <H>
 | `DOP_RECORDING` | — | `1` hides the TUI `DOP_HOME` badge (VHS recordings only). |
 | `DOP_VAULT` | — | Override the vault path. |
 | `DOP_NO_TUI` | — | `1` makes bare `dop` print usage instead of launching the TUI. |
+| `DOP_PHONE_RELAY` | — | Relay for `dop phone pair` when `--relay` isn't given (else the `phone_relay` preference in `tui-prefs.yaml`). |
+| `DOP_NO_PHONE` | — | `1` in the session daemon's environment: the approval watcher doesn't forward questions to paired phones. |
+| `DOP_PHONE_VAULT_LABEL` | host name | The name the phone shows for this Mac / vault on pairing and on every card. |
 | `DOP_ADMIN_TTL` | `15m` | Admin session idle timeout. |
 | `DOP_ADMIN_MAX_TTL` | `60m` | Admin session absolute timeout. |
 | `DOP_AUTO_PULL` | `5m` | Max staleness before `dop exec` auto-pulls. |

@@ -140,6 +140,27 @@ func Merge(base, local, remote *Vault) MergeResult {
 		conflicts = append(conflicts, conf...)
 	}
 
+	// --- Phones ---
+	if len(base.Phones)+len(local.Phones)+len(remote.Phones) > 0 {
+		out.Phones = map[string]Phone{}
+		var added, removed []string
+		conf := mergeMap(
+			toGeneric(base.Phones),
+			toGeneric(local.Phones),
+			toGeneric(remote.Phones),
+			out.Phones,
+			func(a, b Phone) bool {
+				return a.Name == b.Name && a.SigningPub == b.SigningPub && a.AgreementPub == b.AgreementPub &&
+					a.RelayURL == b.RelayURL && a.InboxToken == b.InboxToken && a.PairedAt.Equal(b.PairedAt) && a.PairedBy == b.PairedBy
+			},
+			func(v Phone) string { return v.Name },
+			"phones",
+			&added,
+			&removed,
+		)
+		conflicts = append(conflicts, conf...)
+	}
+
 	// --- Capabilities ---
 	// Cap IDs are content-addressed — no add/add collision on different
 	// bearers. Same-ID edits can happen for status/generation changes

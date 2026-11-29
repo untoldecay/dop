@@ -78,6 +78,24 @@ type Vault struct {
 	Capabilities  map[string]Capability  `yaml:"capabilities,omitempty"`
 	Generations   map[string]uint64      `yaml:"generations,omitempty"`
 	VaultContext  string                 `yaml:"vault_context,omitempty"`
+	// Phones are paired phone approvers (dop-cd4.1, dop-ios PROTOCOL
+	// §7), keyed by device_id. Older vaults have none; older dop builds
+	// ignore the key on load.
+	Phones map[string]Phone `yaml:"phones,omitempty"`
+}
+
+// Phone is one paired phone approver. Its decisions, signed by
+// SigningPub, stand in for the approval passphrase — pairing it took
+// the passphrase. InboxToken lets this vault's admins post sealed cards
+// to the phone's relay inbox; it lives here encrypted, never in logs.
+type Phone struct {
+	Name         string    `yaml:"name"`
+	SigningPub   string    `yaml:"signing_pub"`   // b64, 65-byte P-256 point (key S)
+	AgreementPub string    `yaml:"agreement_pub"` // b64, 65-byte P-256 point (key A)
+	RelayURL     string    `yaml:"relay_url"`
+	InboxToken   string    `yaml:"inbox_token"`
+	PairedAt     time.Time `yaml:"paired_at"`
+	PairedBy     string    `yaml:"paired_by,omitempty"` // admin ed25519 pubkey hex
 }
 
 // Admin is one authorized vault administrator.
