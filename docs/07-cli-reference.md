@@ -304,6 +304,8 @@ dop integration remove --name <N> [--force]
 
 Remove one or more tokens and cascade through grants + active capabilities. Empties the integration if no tokens remain.
 
+In the TUI: Integrations › open one › **Credentials**, `space` ticks credentials and `r` removes the ticked ones (or the one under the cursor). Every removal, including `r` on an integration row, first shows the preview: the grants that go, the bearers resealed live (P-256), the ed25519 bearers that keep the old env until re-issued, and the bearers left with no grant, which are revoked.
+
 ```
 dop integration remove-token --name <N> --token <T> [--token <T2>...]
   [--force-revoke-ed25519]

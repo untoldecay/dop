@@ -204,8 +204,10 @@ func TestHubEveryFormerLeafReachable(t *testing.T) {
 	// List › Integrations + Remove › Integration (row r), List › Grants + Remove › Grant
 	r.hub("1")
 	r.keys("down", "r")
-	if h := childIs[*integrationsHub](t, r.m, "integrations"); h.integ.mode != integModeConfirm {
-		t.Fatalf("r on an integration row: mode %d", h.integ.mode)
+	if h := childIs[*integrationsHub](t, r.m, "integrations"); h.integ.sub == nil {
+		t.Fatalf("r on an integration row: no remove preview")
+	} else if _, ok := h.integ.sub.(*integrationRemoveView); !ok {
+		t.Fatalf("r on an integration row opened %T", h.integ.sub)
 	}
 	r.hub("1")
 	r.keys("tab", "down", "r")
