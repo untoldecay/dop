@@ -65,6 +65,7 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | TUI | Shared metadata block | Same renderer across integration drill-down and detail pane. Single source of truth for field order + empty-row logic. | v1.13.0-rc17 |
 | TUI | `kvLine` detail helper | Shared label-padded row renderer across every detail pane (integration / grant / bearer). | v1.13.0-rc18 |
 | TUI | `\|` separators | Mole-style keybinding legends in every help footer. | v1.13.0-rc20 |
+| TUI | Devices: your machines | Devices lists this machine and the machines recorded under you: a machine invite records the joining machine (own or shared identity). `r` on one with its own identity opens the team removal with the rotation checklist; on a shared-identity one it drops the record, with the note that the key is shared and it is not cut off. Team › `m` marks an older machine's entry as yours. Older dop builds drop the records when they save the vault. | v1.22 |
 | TUI | Pending-claim banner | `a` from the main menu opens the inline approver when a claim or lease request is live; with only answered admin invites pending it jumps to Team › Pending. | v1.7 |
 | TUI | Settings `f` toggle | Toggles AllowFileKeys; TUI prefs stored in `tui-prefs.yaml`. | v1.9 |
 | TUI | Rotate value stdin flow | Masked input in TUI → `--value-stdin` to CLI → never on argv. | v1.13.0-rc16 |

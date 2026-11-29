@@ -870,6 +870,8 @@ dop team invite --name <L> [--kind device|team_member]
 
 Prints the PIN + vault URL + the exact `dop admin join` command for the other machine.
 
+**Machine records.** A machine invite (`--kind device`) records the joining machine in the vault under the inviting admin (`machines:` — name, hostname, joined at; for its own identity also its team entry and ed25519 key). A machine joined with `--share-identity` has no session to save the vault yet: it leaves a signed note in `pending-admin-invites/`, and the next TUI visit to Devices from a session of that identity records it. The TUI lists them under Devices: `r` on a machine with its own identity is the team removal below (rotation checklist), on a shared-identity one it only drops the record — that machine holds your admin key, so forgetting it does not cut it off; rotate your admin identity for that. A machine that joined before records existed is marked from Team (`m` on its member row). `dop team remove` drops the removed entry's record, and the shared-identity records of its key. Like phones, the records live in the encrypted vault; an older dop build that saves the vault drops them.
+
 ### `dop team add-key`
 
 Add an admin by pubkey directly (no interactive invite). Rare; most flows use `invite`.
@@ -906,7 +908,7 @@ dop team remove --name <L> [--force]
 | `--name` | "" | Admin to remove (required). |
 | `--force` | false | Actually remove. Otherwise prints the checklist and exits. |
 
-Refuses to remove the only admin, and refuses to remove yourself.
+Refuses to remove the only admin, and refuses to remove yourself. Drops the removed entry's machine record (and the shared-identity machine records of its key).
 
 ---
 

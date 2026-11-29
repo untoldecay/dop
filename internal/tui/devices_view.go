@@ -1,8 +1,10 @@
-// Devices hub (dop-c6l.2): Pair phone and Add machine on top, then the
-// paired phones (r removes one, approval passphrase) and this admin's
-// machines. A machine that joined with its own identity is a team
-// admin entry; the vault does not mark which admins are whose machines,
-// so the list shows this machine and the machine invites still open.
+// Devices hub (dop-c6l.2, dop-c6l.5): Pair phone and Add machine on
+// top, then the paired phones (r removes one, approval passphrase) and
+// this admin's machines: this machine, the machines recorded in the
+// vault under this admin (vault.Machines), and the machine invites still
+// open. r on a machine with its own identity opens the team removal
+// (rotation checklist); on a shared-identity machine it drops the
+// record, which does not cut the machine off (the key is shared).
 
 package tui
 
@@ -35,26 +37,34 @@ const (
 	devModeRun    = 2
 	devModeDone   = 3
 	devModeDetail = 4
+	devModeForget = 5 // confirm dropping a shared-identity machine record
 )
 
 type devicesView struct {
 	wiz
-	client  *admin.Client
-	paths   *config.Paths
-	loaded  bool
-	loadErr string
-	phones  map[string]vault.Phone
-	ids     []string // phone ids, by name
-	host    string   // this machine
-	me      string   // this admin's team name
-	invites []admininvite.Invite
-	cursor  int
-	mode    int
-	pass    textinput.Model
-	err     string
-	flash   string
-	done    bool
-	head    hubHead
+	client   *admin.Client
+	paths    *config.Paths
+	loaded   bool
+	loadErr  string
+	phones   map[string]vault.Phone
+	ids      []string // phone ids, by name
+	host     string   // this machine
+	me       string   // this admin's team name
+	machines map[string]vault.Machine
+	mnames   []string // this admin's recorded machines, the rows after the phones
+	self     string   // the record that is this machine (its own identity), if any
+	admins   map[string]vault.Admin
+	joined   []admininvite.Joined // shared-identity joins waiting to be recorded
+	invites  []admininvite.Invite
+	cursor   int
+	mode     int
+	pass     textinput.Model
+	err      string
+	flash    string
+	done     bool
+	head     hubHead
+	acting   string // "phone" or "forget": what devModeRun / devModeDone are about
+	recorded bool   // the join notes were handed to the CLI once
 	// run removes a phone; tests swap it.
 	run func(stdin string, args ...string) (string, string)
 }
@@ -83,13 +93,19 @@ func (v *devicesView) Reload() tea.Cmd {
 }
 
 type devicesLoadedMsg struct {
-	phones  map[string]vault.Phone
-	me      string
-	invites []admininvite.Invite
-	err     string
+	phones   map[string]vault.Phone
+	me       string
+	mine     []string // vault.MachinesOf this admin
+	self     string
+	machines map[string]vault.Machine
+	admins   map[string]vault.Admin
+	joined   []admininvite.Joined
+	invites  []admininvite.Invite
+	err      string
 }
 
 type phoneRemovedMsg struct{ err string }
+type machinesRecordedMsg struct{ err string }
 
 func (v *devicesView) load() tea.Msg {
 	vlt, _, err := loadVaultForListing(v.client, v.paths)
@@ -102,31 +118,62 @@ func (v *devicesView) load() tea.Msg {
 		}
 		return devicesLoadedMsg{err: err.Error()}
 	}
-	me := ""
-	if st, err := v.client.Status(); err == nil {
+	msg := devicesLoadedMsg{phones: vlt.Phones, machines: vlt.Machines, admins: vlt.Admins}
+	if st, err := v.client.Status(); err == nil && st.AdminPubkey != "" {
 		for n, a := range vlt.Admins {
 			if strings.EqualFold(a.Ed25519Pubkey, st.AdminPubkey) {
-				me = n
+				msg.me = n
+			}
+		}
+		for _, n := range vlt.MachinesOf(st.AdminPubkey) {
+			if strings.EqualFold(vlt.Machines[n].Ed25519Pubkey, st.AdminPubkey) {
+				msg.self = n
+				continue
+			}
+			msg.mine = append(msg.mine, n)
+		}
+		if notes, err := admininvite.ListJoined(v.paths); err == nil {
+			for _, j := range notes {
+				if strings.EqualFold(j.Response.Ed25519Pubkey, st.AdminPubkey) {
+					msg.joined = append(msg.joined, j)
+				}
 			}
 		}
 	}
-	var invites []admininvite.Invite
 	if all, err := admininvite.ListInvites(v.paths); err == nil {
 		for _, inv := range all {
 			if inv.Kind != "team_member" {
-				invites = append(invites, *inv)
+				msg.invites = append(msg.invites, *inv)
 			}
 		}
-		sort.Slice(invites, func(i, j int) bool { return invites[i].Name < invites[j].Name })
+		sort.Slice(msg.invites, func(i, j int) bool { return msg.invites[i].Name < msg.invites[j].Name })
 	}
-	return devicesLoadedMsg{phones: vlt.Phones, me: me, invites: invites}
+	return msg
 }
+
+// rows is how many list rows the cursor walks: phones, then machines.
+func (v *devicesView) rows() int { return len(v.ids) + len(v.mnames) }
 
 func (v *devicesView) selected() (string, vault.Phone) {
 	if v.cursor < 0 || v.cursor >= len(v.ids) {
 		return "", vault.Phone{}
 	}
 	return v.ids[v.cursor], v.phones[v.ids[v.cursor]]
+}
+
+// selectedMachine is the machine record under the cursor ("" on a phone).
+func (v *devicesView) selectedMachine() (string, vault.Machine) {
+	i := v.cursor - len(v.ids)
+	if i < 0 || i >= len(v.mnames) {
+		return "", vault.Machine{}
+	}
+	return v.mnames[i], v.machines[v.mnames[i]]
+}
+
+// ownIdentity: the machine is a team entry of its own (r = team removal).
+func (v *devicesView) ownIdentity(m vault.Machine) bool {
+	_, ok := v.admins[m.Admin]
+	return !m.Shared && m.Admin != "" && ok
 }
 
 func (v *devicesView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -137,6 +184,7 @@ func (v *devicesView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case devicesLoadedMsg:
 		v.loaded, v.loadErr = true, mm.err
 		v.phones, v.me, v.invites = mm.phones, mm.me, mm.invites
+		v.machines, v.mnames, v.self, v.admins, v.joined = mm.machines, mm.mine, mm.self, mm.admins, mm.joined
 		v.host = phone.VaultLabel()
 		v.ids = v.ids[:0]
 		for id := range v.phones {
@@ -149,11 +197,36 @@ func (v *devicesView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return v.ids[i] < v.ids[j]
 		})
-		v.cursor = max(min(v.cursor, len(v.ids)-1), 0)
-		if len(v.ids) == 0 && !v.head.on() {
+		v.cursor = max(min(v.cursor, v.rows()-1), 0)
+		if v.rows() == 0 && !v.head.on() {
 			v.head.at = 0
 		}
+		if len(v.joined) > 0 && !v.recorded {
+			// A machine joined with this identity: it could not save the
+			// vault itself, this session records it (once per visit).
+			v.recorded = true
+			run := v.run
+			return v, func() tea.Msg {
+				_, err := run("", "team", "__machine", "record-joined")
+				return machinesRecordedMsg{err: err}
+			}
+		}
+	case machinesRecordedMsg:
+		if mm.err != "" {
+			v.err = "Recording the joined machine failed: " + firstLine(mm.err)
+			return v, nil
+		}
+		v.flash = "Recorded " + plural(len(v.joined), "machine") + " that joined with your identity."
+		return v, v.load
 	case phoneRemovedMsg:
+		if v.acting == "forget" {
+			if mm.err != "" {
+				v.mode, v.err = devModeForget, "Remove failed: "+firstLine(mm.err)
+				return v, nil
+			}
+			v.mode = devModeDone
+			return v, nil
+		}
 		if mm.err != "" {
 			v.mode, v.err = devModePass, "Remove failed: "+firstLine(mm.err)
 			v.pass.Reset()
@@ -163,6 +236,29 @@ func (v *devicesView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return v.key(mm)
 	}
+	return v, nil
+}
+
+// removeRow is r on the row under the cursor: a phone asks the approval
+// passphrase; a machine with its own identity opens the team removal;
+// a shared one confirms dropping the record.
+func (v *devicesView) removeRow() (tea.Model, tea.Cmd) {
+	if v.cursor < len(v.ids) {
+		v.mode, v.acting = devModePass, "phone"
+		v.pass.Reset()
+		return v, nil
+	}
+	_, m := v.selectedMachine()
+	if v.ownIdentity(m) {
+		entry := m.Admin
+		v.mode = devModeList
+		v.head.openFlow(func(r *rootModel) (tea.Model, tea.Cmd) {
+			r.child = newTeamRemoveViewFor(r.adminClient, r.paths, entry)
+			return r, r.child.Init()
+		})
+		return v, nil
+	}
+	v.mode, v.acting = devModeForget, "forget"
 	return v, nil
 }
 
@@ -183,6 +279,11 @@ func (v *devicesView) key(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return v, nil
 	case devModeDone:
 		if k == "enter" {
+			if v.acting == "forget" {
+				n, _ := v.selectedMachine()
+				v.mode, v.flash = devModeList, "Forgot "+n+". It still holds your admin key."
+				return v, v.load
+			}
 			_, p := v.selected()
 			v.mode, v.flash = devModeList, "Removed "+p.Name+". Delete the pairing in the app too."
 			return v, v.load
@@ -195,8 +296,24 @@ func (v *devicesView) key(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "q", "ctrl+c":
 			v.done = true
 		case "r":
-			v.mode = devModePass
-			v.pass.Reset()
+			return v.removeRow()
+		}
+		return v, nil
+	case devModeForget:
+		switch k {
+		case "esc", "n", "N", "ctrl+c":
+			v.mode = devModeList
+		case "enter", "y", "Y":
+			if cmd := v.locked(mm, &v.err); cmd != nil {
+				return v, cmd
+			}
+			n, _ := v.selectedMachine()
+			run := v.run
+			v.mode = devModeRun
+			return v, tea.Batch(v.spinStart(), func() tea.Msg {
+				_, err := run("", "team", "__machine", "forget", n)
+				return phoneRemovedMsg{err: err}
+			})
 		}
 		return v, nil
 	case devModePass:
@@ -224,36 +341,39 @@ func (v *devicesView) key(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return v, nil
 	}
-	if v.head.key(k, &v.cursor, len(v.ids)) {
+	if v.head.key(k, &v.cursor, v.rows()) {
 		return v, nil
 	}
 	switch k {
 	case "esc", "q", "ctrl+c", "backspace":
 		v.done = true
 	case "up", "k":
-		stepCursor(&v.cursor, len(v.ids), -1)
+		stepCursor(&v.cursor, v.rows(), -1)
 	case "down", "j":
-		stepCursor(&v.cursor, len(v.ids), 1)
+		stepCursor(&v.cursor, v.rows(), 1)
 	case "enter":
-		if len(v.ids) > 0 {
+		if v.rows() > 0 {
 			v.mode = devModeDetail
 		}
 	case "r":
-		if len(v.ids) > 0 {
-			v.mode = devModePass
-			v.pass.Reset()
+		if v.rows() > 0 {
+			return v.removeRow()
 		}
 	}
 	return v, nil
 }
 
 var devListKeys = keyMap{
-	short: []key.Binding{keyOpen, hint("r", "remove phone"), keyBack},
+	short: []key.Binding{keyOpen, hint("r", "remove"), keyBack},
 	full: [][]key.Binding{
-		{keyMove, hint("enter", "open phone / run a + row"), hint("r", "remove a phone (approval passphrase)")},
+		{keyMove, hint("enter", "open phone / machine / run a + row"), hint("r", "remove a phone (approval passphrase) or a machine")},
 		{keyBack, keyQuit},
 	},
-	notes: []string{"A paired phone's signed answer approves leases and remote claims, like the approval passphrase."},
+	notes: []string{
+		"A paired phone's signed answer approves leases and remote claims, like the approval passphrase.",
+		"A machine with its own identity is a team entry: r removes it with the rotation checklist.",
+		"Older machines: mark them from Team (m on the member row).",
+	},
 }
 
 func phoneFP(p vault.Phone) string {
@@ -265,6 +385,35 @@ func phoneFP(p vault.Phone) string {
 	return phone.Fingerprint(s, a)
 }
 
+// machineWord is a machine row's second column.
+func (v *devicesView) machineWord(m vault.Machine) string {
+	w := "shared identity"
+	switch {
+	case v.ownIdentity(m):
+		w = "own identity · team " + m.Admin
+	case !m.Shared:
+		w = "own identity · off the team"
+	}
+	return w
+}
+
+// machineRows is the machine detail's kv rows.
+func (v *devicesView) machineRows(name string, m vault.Machine) [][2]string {
+	rows := [][2]string{{"name", name}, {"hostname", m.Hostname}}
+	if m.Shared {
+		rows = append(rows, [2]string{"identity", "shared: the same admin key as this machine"})
+	} else {
+		rows = append(rows, [2]string{"identity", "its own: team entry " + m.Admin}, [2]string{"ed25519", midTrunc(m.Ed25519Pubkey, 24)})
+	}
+	if !m.JoinedAt.IsZero() {
+		rows = append(rows, [2]string{"joined", m.JoinedAt.Local().Format(timeFmt)})
+	}
+	if m.Invite != "" {
+		rows = append(rows, [2]string{"invite", m.Invite})
+	}
+	return rows
+}
+
 func (v *devicesView) View() string {
 	const title = "Devices"
 	if !v.loaded {
@@ -274,14 +423,32 @@ func (v *devicesView) View() string {
 		return v.notice(title, v.loadErr)
 	}
 	id, p := v.selected()
+	mn, mach := v.selectedMachine()
 	switch v.mode {
 	case devModePass:
 		return v.screen("Remove "+p.Name, "", "Approval passphrase · its answers stop counting", []string{inputRow(&v.pass)}, "", v.err, "", wizKeys("remove"))
+	case devModeForget:
+		body := strings.Split(strings.TrimRight(kv(v.machineRows(mn, mach)...), "\n"), "\n")
+		body = append(body, "", dangerSt.Render("! This machine shares your admin key."),
+			mutedSt.Render("  Removing the record does not cut it off: it can still decrypt the vault"),
+			mutedSt.Render("  and act as you. To cut it off, rotate your admin identity (a new key"),
+			mutedSt.Render("  on a machine you keep, then dop team remove on this key's entry)."))
+		return v.confirmScreen("Forget "+mn+"?", body, "forget", v.err)
 	case devModeRun:
+		if v.acting == "forget" {
+			return v.running(title, "Forgetting "+mn)
+		}
 		return v.running(title, "Removing "+p.Name)
 	case devModeDone:
+		if v.acting == "forget" {
+			return v.doneScreen("Machine forgotten", [][2]string{{"machine", mn}}, "It still holds your admin key until you rotate it.", "")
+		}
 		return v.doneScreen("Phone removed", [][2]string{{"phone", p.Name}, {"device", id}}, "Delete the pairing in the app too.", "")
 	case devModeDetail:
+		if mn != "" {
+			body := strings.Split(strings.TrimRight(kv(v.machineRows(mn, mach)...), "\n"), "\n")
+			return frame(v.width, v.height, mn, nil, "machine", body, "", footer(v.width, hint("r", "remove"), keyBack))
+		}
 		body := strings.Split(strings.TrimRight(kv([2]string{"name", p.Name}, [2]string{"device", id},
 			[2]string{"fingerprint", phoneFP(p)}, [2]string{"relay", p.RelayURL},
 			[2]string{"paired", p.PairedAt.Local().Format(timeFmt)}), "\n"), "\n")
@@ -295,7 +462,6 @@ func (v *devicesView) View() string {
 	body = append(body, "  "+mutedSt.Render(padTrunc("phones", nameColW)+"  fingerprint"))
 	if len(v.ids) == 0 {
 		body = append(body, mutedSt.Render("  No paired phones yet."))
-		km.short = []key.Binding{keyOpen, keyBack}
 	}
 	for i, pid := range v.ids {
 		ph := v.phones[pid]
@@ -313,15 +479,42 @@ func (v *devicesView) View() string {
 	if v.me != "" {
 		me += " · admin " + v.me
 	}
+	if v.self != "" {
+		me += " · own identity"
+	}
 	body = append(body, "  "+bodySt.Render(padTrunc(v.host, nameColW))+"  "+mutedSt.Render(me))
+	for i, n := range v.mnames {
+		m := v.machines[n]
+		cells, word := padTrunc(n, nameColW), v.machineWord(m)
+		if len(v.ids)+i == cursor {
+			body = append(body, focusSt.Render("› "+cells+"  "+word))
+			hintTxt := "hostname " + displayOr(m.Hostname, "unknown")
+			if !m.JoinedAt.IsZero() {
+				hintTxt += " · joined " + m.JoinedAt.Local().Format("2006-01-02")
+			}
+			if m.Shared {
+				hintTxt += " · shares your admin key"
+			}
+			st.setHint(hintTxt)
+			continue
+		}
+		body = append(body, "  "+bodySt.Render(cells)+"  "+mutedSt.Render(word))
+	}
+	for _, j := range v.joined {
+		body = append(body, "  "+bodySt.Render(padTrunc(j.Name, nameColW))+"  "+mutedSt.Render("joined · shared identity · recording…"))
+	}
 	for _, inv := range v.invites {
 		body = append(body, "  "+bodySt.Render(padTrunc(inv.Name, nameColW))+"  "+mutedSt.Render("invite · "+inviteLeft(inv)))
 	}
-	if cursor < 0 {
+	if cursor < 0 || v.rows() == 0 {
 		km.short = []key.Binding{keyOpen, keyBack}
 	}
 	body = km.overlay(body, v.width, frameRows(v.height), v.help)
-	return frame(v.width, v.height, title, nil, plural(len(v.ids), "phone"), body, st.String(), km.footerLine(v.width, v.help))
+	ctx := plural(len(v.ids), "phone")
+	if n := len(v.mnames); n > 0 {
+		ctx += " · " + plural(n+1, "machine")
+	}
+	return frame(v.width, v.height, title, nil, ctx, body, st.String(), km.footerLine(v.width, v.help))
 }
 
 // ---------- Pair phone ----------

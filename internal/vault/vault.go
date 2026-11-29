@@ -44,6 +44,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -82,6 +83,86 @@ type Vault struct {
 	// §7), keyed by device_id. Older vaults have none; older dop builds
 	// ignore the key on load.
 	Phones map[string]Phone `yaml:"phones,omitempty"`
+	// Machines are the admins' own machines (dop-c6l.5), keyed by
+	// machine name: recorded when a machine joins through a machine
+	// invite, or marked from the Team list. Older vaults have none;
+	// older dop builds drop the key when they save the vault.
+	Machines map[string]Machine `yaml:"machines,omitempty"`
+}
+
+// Machine is one of an admin's machines. A machine that joined with
+// its own identity is also a team admin entry (Admin, Ed25519Pubkey);
+// one that joined with the owner's identity (Shared) holds the owner's
+// key, so the vault cannot tell it apart from the owner's machine and
+// removing the record does not cut it off.
+type Machine struct {
+	Owner         string    `yaml:"owner"` // ed25519 pubkey hex of the admin whose machine it is
+	Hostname      string    `yaml:"hostname,omitempty"`
+	JoinedAt      time.Time `yaml:"joined_at,omitempty"`
+	Shared        bool      `yaml:"shared,omitempty"`
+	Admin         string    `yaml:"admin,omitempty"`          // team entry of a separate identity
+	Ed25519Pubkey string    `yaml:"ed25519_pubkey,omitempty"` // a separate identity's key
+	Invite        string    `yaml:"invite,omitempty"`         // the machine invite it joined through
+}
+
+// MachineOwner is the admin key whose machines pub belongs with: the
+// owner of the machine record that carries pub (a separate identity),
+// else pub itself.
+func (v *Vault) MachineOwner(pub string) string {
+	for _, m := range v.Machines {
+		if m.Ed25519Pubkey != "" && strings.EqualFold(m.Ed25519Pubkey, pub) && m.Owner != "" {
+			return strings.ToLower(m.Owner)
+		}
+	}
+	return strings.ToLower(pub)
+}
+
+// MachinesOf lists, sorted, the machine records of the person whose
+// admin key is pub (pub may be one of their separate identities).
+func (v *Vault) MachinesOf(pub string) []string {
+	owner := v.MachineOwner(pub)
+	var out []string
+	for n, m := range v.Machines {
+		if strings.EqualFold(m.Owner, owner) || (m.Ed25519Pubkey != "" && strings.EqualFold(m.Ed25519Pubkey, owner)) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// PutMachine records m under name, or under name-2, name-3… when name
+// holds a different machine; it returns the name used.
+func (v *Vault) PutMachine(name string, m Machine) string {
+	if v.Machines == nil {
+		v.Machines = map[string]Machine{}
+	}
+	key := name
+	for i := 2; ; i++ {
+		old, ok := v.Machines[key]
+		if !ok || old.Equal(m) || (m.Admin != "" && old.Admin == m.Admin) {
+			break
+		}
+		key = fmt.Sprintf("%s-%d", name, i)
+	}
+	v.Machines[key] = m
+	return key
+}
+
+// DropAdminMachines removes the machine records an admin's removal
+// ends: the record of that team entry (a separate identity), and the
+// shared-identity machines of its key, which lose access with it.
+func (v *Vault) DropAdminMachines(entry, pub string) []string {
+	var gone []string
+	for n, m := range v.Machines {
+		sep := m.Admin == entry || (pub != "" && strings.EqualFold(m.Ed25519Pubkey, pub))
+		if sep || (m.Shared && pub != "" && strings.EqualFold(m.Owner, pub)) {
+			delete(v.Machines, n)
+			gone = append(gone, n)
+		}
+	}
+	sort.Strings(gone)
+	return gone
 }
 
 // Phone is one paired phone approver. Its decisions, signed by

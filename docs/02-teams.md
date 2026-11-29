@@ -111,6 +111,8 @@ Guardrails: `dop team remove` refuses to remove the last admin, and refuses self
 
 Her admin key lives in `~/Library/Application Support/dop/keys/admin.age.enc` — encrypted at rest by the password she set at `dop admin init`. Without the password, the file is useless. If she had a second device paired (the usual flow — see onboarding), she uses that to `dop team remove --name alice-oldlaptop --force` from the surviving admin, then adds a fresh key for her new machine. If she was the only admin and the laptop is gone, the vault is unrecoverable by design. For the "what if the second admin goes rogue" question, see the threat model.
 
+In the TUI, Devices lists Alice's machines: a machine she added with Add machine is recorded under her in the vault. `r` on `alice-oldlaptop` (its own identity) opens the same removal and rotation checklist. A machine that joined with the *same identity* shares her admin key: removing its record does not cut it off, only rotating her admin identity does. A machine that joined before dop recorded machines can be marked hers from Team (`m` on its member row). Older dop builds drop these records when they save the vault.
+
 ## What's next
 
 - [Onboarding](01-onboarding.md) — first-machine pairing walkthrough for a new teammate joining the vault

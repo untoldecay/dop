@@ -1600,6 +1600,38 @@ func walkDevices(w *walker) {
 	w.keys("enter")
 	w.dump("pair-done-flash", "Devices · paired (flash)")
 	must(w.t, userprefs.Save(w.paths, userprefs.Prefs{})) // later flows start with no relay saved
+
+	// Machines recorded under this admin (dop-c6l.5).
+	w.writeVault(walkVaultMachines())
+	w.toHub("3")
+	w.dump("devices-machines", "Devices · this machine + recorded machines", "key")
+	w.keys("down", "down", "down")
+	w.dump("devices-machine-own", "Devices · cursor on a machine with its own identity")
+	w.keys("enter")
+	w.dump("devices-machine-detail", "Devices · machine detail (own identity)")
+	w.keys("r")
+	w.load()
+	w.dump("devices-machine-team-remove", "Devices · r on an own-identity machine: the team removal checklist", "key")
+	w.toHub("3", "down", "down", "down", "down")
+	w.dump("devices-machine-shared", "Devices · cursor on a shared-identity machine")
+	w.keys("r")
+	w.dump("devices-machine-forget", "Devices · forget a shared machine · the key stays shared", "key", "edge")
+	w.keys("enter")
+	w.dump("devices-machine-forgetting", "Devices · forgetting the machine")
+	w.send("phoneRemovedMsg", phoneRemovedMsg{})
+	w.dump("devices-machine-forgotten", "Devices · machine forgotten")
+	w.keys("enter")
+	w.dump("devices-machine-forgotten-flash", "Devices · machine forgotten (flash)")
+
+	// Team: m marks an older machine's entry as one of mine.
+	w.toHub("4")
+	w.dump("team-machines", "Team · your machines marked in the list", "key")
+	w.keys("down", "down", "m")
+	w.dump("team-mine-running", "Team · m marks alex as one of your machines")
+	w.send("teamMarkDoneMsg", teamMarkDoneMsg{name: "alex"})
+	w.dump("team-mine-done", "Team · marked (flash)", "key")
+	w.keys("down", "m")
+	w.dump("team-mine-own", "Team · m on your own entry is refused", "edge")
 	w.writeVault(walkVault)
 }
 

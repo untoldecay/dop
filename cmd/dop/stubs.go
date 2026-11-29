@@ -54,6 +54,10 @@ func runTeam(args []string) int {
 		// timeout output since v1.9 but the command was never actually
 		// wired up until rc7m.
 		return runTeamCancelInvite(args[1:])
+	case "__machine":
+		// dop-c6l.5 — the TUI's machine records (hidden): record-joined,
+		// mine <team entry>, forget <machine>.
+		return runTeamMachine(args[1:])
 	case "approve-invite":
 		// rc7o — complete a pending invite after the teammate has
 		// responded. Replaces the inline polling loop in pre-rc7o
@@ -235,6 +239,9 @@ func runTeamRemove(args []string) int {
 		}
 	}
 	delete(v.Admins, *name)
+	// Its machine record goes with it, and so do the machines that
+	// shared its key (they lose access with it).
+	machines := v.DropAdminMachines(*name, victimPub)
 	// v1.10.4 — signal saveVaultViaDaemon that this SHRINK is intentional.
 	// The guard checks this env var and skips the "would lock out N admins"
 	// refusal, letting the legitimate remove path through.
@@ -245,6 +252,9 @@ func runTeamRemove(args []string) int {
 		return 1
 	}
 	fmt.Fprintf(os.Stderr, "dop team remove: %s removed; revoked %d capability(ies) they had issued\n", *name, revoked)
+	if len(machines) > 0 {
+		fmt.Fprintf(os.Stderr, "dop team remove: machine record(s) dropped: %s\n", strings.Join(machines, ", "))
+	}
 	return 0
 }
 

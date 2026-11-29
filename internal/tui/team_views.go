@@ -209,6 +209,14 @@ type teamListView struct {
 	pendingApproveID string
 	pass             textinput.Model
 
+	// m on a member row: mark that entry as one of this admin's
+	// machines (dop-c6l.5). mine holds the entries already marked.
+	myPub   string
+	mine    map[string]bool
+	runLine string // the running screen's line
+	// run marks the entry; tests swap it.
+	run func(stdin string, args ...string) (string, string)
+
 	done bool
 
 	// Team hub: Invite member / Add by key above the list.
@@ -216,7 +224,7 @@ type teamListView struct {
 }
 
 func newTeamListView(c *admin.Client, p *config.Paths) *teamListView {
-	return &teamListView{client: c, paths: p, pass: newFormInput(true)}
+	return &teamListView{client: c, paths: p, pass: newFormInput(true), run: runDop}
 }
 
 func (v *teamListView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) { return v.head.takeOpen() }
@@ -234,7 +242,13 @@ func (v *teamListView) Done() bool { return v.done }
 type teamListLoadedMsg struct {
 	admins  map[string]vault.Admin
 	pending []admininvite.Invite
+	myPub   string
+	mine    map[string]bool
 	err     string
+}
+
+type teamMarkDoneMsg struct {
+	name, err string
 }
 
 type teamCancelDoneMsg struct {
@@ -264,7 +278,18 @@ func (v *teamListView) load() tea.Msg {
 			return pending[i].CreatedAt.After(pending[j].CreatedAt)
 		})
 	}
-	return teamListLoadedMsg{admins: vlt.Admins, pending: pending}
+	msg := teamListLoadedMsg{admins: vlt.Admins, pending: pending, mine: map[string]bool{}}
+	if v.client != nil {
+		if st, err := v.client.Status(); err == nil && st.AdminPubkey != "" {
+			msg.myPub = st.AdminPubkey
+			for _, n := range vlt.MachinesOf(st.AdminPubkey) {
+				if a := vlt.Machines[n].Admin; a != "" {
+					msg.mine[a] = true
+				}
+			}
+		}
+	}
+	return msg
 }
 
 func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -277,6 +302,7 @@ func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.admins = mm.admins
 		v.loadErr = mm.err
 		v.pending = mm.pending
+		v.myPub, v.mine = mm.myPub, mm.mine
 		v.names = v.names[:0]
 		for n := range v.admins {
 			v.names = append(v.names, n)
@@ -292,6 +318,14 @@ func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.actionFlash = "Invite deleted"
 		// Reload so the pending list reflects the deletion.
 		v.loaded = false
+		return v, v.load
+	case teamMarkDoneMsg:
+		v.mode = teamModeList
+		if mm.err != "" {
+			v.actionErr = "Mark failed: " + firstLine(mm.err)
+			return v, nil
+		}
+		v.actionFlash = "Marked " + mm.name + " as one of your machines: it is listed under Devices."
 		return v, v.load
 	case teamApproveDoneMsg:
 		if mm.err != "" {
@@ -321,7 +355,7 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if cmd := v.locked(mm, &v.actionErr); cmd != nil {
 				return v, cmd
 			}
-			v.mode = teamModeRunning
+			v.mode, v.runLine = teamModeRunning, "Deleting invite "+v.invite(v.pendingDeleteID).Name
 			return v, tea.Batch(v.spinStart(), v.cancelInvite(v.pendingDeleteID))
 		case "n", "esc":
 			v.mode = teamModeList
@@ -372,6 +406,10 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, m.child.Init()
 			})
 		}
+	case "m":
+		if v.tab == teamTabMembers && v.cursor < len(v.names) {
+			return v.markMine(mm, v.names[v.cursor])
+		}
 	case "tab":
 		v.tab = (v.tab + 1) % 2
 		v.cursor = 0
@@ -399,6 +437,28 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return v, nil
+}
+
+// markMine records entry as one of this admin's machines, for a
+// machine that joined before machine records existed.
+func (v *teamListView) markMine(mm tea.KeyMsg, entry string) (tea.Model, tea.Cmd) {
+	switch {
+	case v.myPub != "" && strings.EqualFold(v.admins[entry].Ed25519Pubkey, v.myPub):
+		v.actionErr = entry + " is your own entry: this machine is listed under Devices already."
+		return v, nil
+	case v.mine[entry]:
+		v.actionErr = entry + " is already one of your machines (Devices)."
+		return v, nil
+	}
+	if cmd := v.locked(mm, &v.actionErr); cmd != nil {
+		return v, cmd
+	}
+	v.mode, v.runLine = teamModeRunning, "Marking "+entry+" as one of your machines"
+	run := v.run
+	return v, tea.Batch(v.spinStart(), func() tea.Msg {
+		_, err := run("", "team", "__machine", "mine", entry)
+		return teamMarkDoneMsg{name: entry, err: err}
+	})
 }
 
 func (v *teamListView) rowCount() int {
@@ -465,8 +525,9 @@ func (v *teamListView) invite(id string) admininvite.Invite {
 }
 
 var (
-	teamMemberKeys = keyMap{short: []key.Binding{hint("r", "remove"), hint("tab", "pending"), keyBack},
-		full: [][]key.Binding{{hint("r", "remove (rotation checklist)"), hint("tab", "switch tab"), keyBack}, {keyMove, hint("enter", "run a + row")}}}
+	teamMemberKeys = keyMap{short: []key.Binding{hint("r", "remove"), hint("m", "mine"), hint("tab", "pending"), keyBack},
+		full:  [][]key.Binding{{hint("r", "remove (rotation checklist)"), hint("m", "mark as one of my machines"), hint("tab", "switch tab"), keyBack}, {keyMove, hint("enter", "run a + row")}},
+		notes: []string{"m: a machine of yours that joined with its own identity before dop recorded machines; it then shows under Devices."}}
 	teamPendingKeys = keyMap{short: []key.Binding{hint("tab", "members"), keyBack},
 		full: [][]key.Binding{{hint("a", "approve"), hint("d", "delete"), hint("tab", "switch tab"), keyBack}, {keyMove}}}
 )
@@ -487,7 +548,7 @@ func (v *teamListView) View() string {
 		body = append(body, "", mutedSt.Render("  The invite file and its identity blob leave the vault."))
 		return v.confirmScreen("Delete invite "+inv.Name+"?", body, "delete", v.actionErr)
 	case teamModeRunning:
-		return v.running("Team", "Deleting invite "+v.invite(v.pendingDeleteID).Name)
+		return v.running("Team", v.runLine)
 	case teamModeApprovePass:
 		return v.screen("Approve "+inv.Name, "", "Approval passphrase", []string{inputRow(&v.pass)}, "", v.actionErr, "", wizKeys("approve"))
 	case teamModeApproveRun:
@@ -506,6 +567,12 @@ func (v *teamListView) View() string {
 			body = []string{"  " + mutedSt.Render(padTrunc("name", nameColW)+"  note")}
 			for i, n := range v.names {
 				note := v.admins[n].Note
+				switch {
+				case v.mine[n]:
+					note = strings.TrimSuffix("your machine · "+note, " · ")
+				case v.myPub != "" && strings.EqualFold(v.admins[n].Ed25519Pubkey, v.myPub):
+					note = strings.TrimSuffix("you · this machine · "+note, " · ")
+				}
 				if i == cursor {
 					body = append(body, focusSt.Render("› "+padTrunc(n, nameColW)+"  "+note))
 				} else {
@@ -516,7 +583,7 @@ func (v *teamListView) View() string {
 			st.setHint("age " + midTrunc(a.AgeRecipient, 24) + " · ed25519 " + midTrunc(a.Ed25519Pubkey, 24))
 		}
 		if len(v.names) == 0 || cursor < 0 {
-			km.short = km.short[1:] // nothing to remove
+			km.short = km.short[2:] // nothing to remove or mark
 		}
 	} else {
 		km = teamPendingKeys

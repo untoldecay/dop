@@ -372,3 +372,59 @@ func readJSON(path string, v any) error {
 	}
 	return json.Unmarshal(b, v)
 }
+
+// --- Shared-identity join note (dop-c6l.5) ---
+
+// Joined is what a machine that joined with the shared identity leaves
+// in pending-admin-invites/: it cannot save the vault itself (no admin
+// session yet), so an admin session of the same identity records the
+// machine in the vault later and deletes the note. The response is
+// signed with the shared key; Name is the invite's label.
+type Joined struct {
+	Name     string   `json:"name"`
+	Response Response `json:"response"`
+}
+
+// JoinedPath is the note a shared-identity join leaves for one invite.
+func JoinedPath(paths *config.Paths, id string) string {
+	return filepath.Join(dirPath(paths), id+".joined.json")
+}
+
+// WriteJoined stores the note of a shared-identity join.
+func WriteJoined(paths *config.Paths, j Joined) error {
+	if err := EnsureDir(paths); err != nil {
+		return err
+	}
+	return writeJSON(JoinedPath(paths, j.Response.InviteID), j)
+}
+
+// ListJoined returns the shared-identity join notes waiting to be
+// recorded (unreadable files are skipped).
+func ListJoined(paths *config.Paths) ([]Joined, error) {
+	entries, err := os.ReadDir(dirPath(paths))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []Joined
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".joined.json") {
+			continue
+		}
+		var j Joined
+		if readJSON(filepath.Join(dirPath(paths), e.Name()), &j) == nil {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
+// DeleteJoined removes the note of one invite.
+func DeleteJoined(paths *config.Paths, id string) error {
+	if err := os.Remove(JoinedPath(paths, id)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
