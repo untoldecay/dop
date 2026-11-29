@@ -16,7 +16,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -942,7 +941,7 @@ type listView struct {
 	doneSubj   string            // subject the done screen reports on
 	doneNote   string            // CLI result line for the done screen
 
-	tbl           *table.Model // list-mode renderer; v.cursor stays the source of truth
+	top           int // first visible bearer row in list mode
 	width, height int
 
 	// Agents hub: the New identity row above the list, the hub title.
@@ -2208,47 +2207,33 @@ func (v *listView) rowHint(i int) string {
 	return strings.Join(parts, " · ")
 }
 
-// renderTable lays the visible bearers out with bubbles/table: subject
-// (24, … truncated), expires (relative), grants (rest). v.cursor stays
-// the source of truth; the table is only the renderer.
+// renderTable lays the visible bearers out like the other hub lists:
+// subject in the name column (nameColW), then expires and grants muted;
+// the cursor row in focus with ›. v.cursor stays the source of truth;
+// v.top scrolls the window so the cursor row stays visible.
 func (v *listView) renderTable(vis []int, width, avail int, focused bool) string {
-	rows := make([]table.Row, 0, len(vis))
-	for _, i := range vis {
-		c := v.capabilities[i]
-		rows = append(rows, table.Row{c.Subject, relDate(c.ExpiresAt), strings.Join(c.Grants, ", ")})
-	}
-	if v.tbl == nil {
-		t := table.New()
-		v.tbl = &t
-	}
-	t := v.tbl
-	sel := focusSt
-	if !focused {
-		sel = lipgloss.NewStyle() // a hub create row has the cursor
-	}
-	t.SetStyles(table.Styles{Header: mutedSt.PaddingRight(2), Cell: lipgloss.NewStyle().PaddingRight(2), Selected: sel})
 	exp := "expires"
 	if v.revoked() {
 		exp = "expired"
 	}
-	t.SetColumns([]table.Column{{Title: "subject", Width: 24}, {Title: exp, Width: 10}, {Title: "grants", Width: max(width-42, 6)}})
-	t.SetRows(rows)
-	t.SetHeight(min(len(rows)+1, max(avail, 2))) // +1 = header
-	// Step one row at a time: MoveUp/MoveDown keep the viewport offset
-	// in sync, SetCursor does not.
-	for n := len(rows); n > 0 && t.Cursor() < v.cursor; n-- {
-		t.MoveDown(1)
+	grantW := max(width-2-nameColW-2-10-2, 6)
+	lines := []string{"  " + mutedSt.Render(padTrunc("subject", nameColW)+"  "+padTrunc(exp, 10)+"  grants")}
+	n := max(avail-1, 1) // -1 = header
+	if v.cursor < v.top {
+		v.top = v.cursor
 	}
-	for n := len(rows); n > 0 && t.Cursor() > v.cursor; n-- {
-		t.MoveUp(1)
+	if v.cursor >= v.top+n {
+		v.top = v.cursor - n + 1
 	}
-	lines := strings.Split(t.View(), "\n")
-	for i, ln := range lines {
-		// ponytail: the only styled body row is the selected one.
-		if i > 0 && strings.Contains(ln, "\x1b") {
-			lines[i] = focusSt.Render("› ") + ln
+	v.top = max(0, min(v.top, len(vis)-n))
+	for row := v.top; row < len(vis) && row < v.top+n; row++ {
+		c := v.capabilities[vis[row]]
+		subj := padTrunc(c.Subject, nameColW)
+		rest := strings.TrimRight(padTrunc(relDate(c.ExpiresAt), 10)+"  "+padTrunc(strings.Join(c.Grants, ", "), grantW), " ")
+		if focused && row == v.cursor {
+			lines = append(lines, focusSt.Render("› "+subj+"  "+rest))
 		} else {
-			lines[i] = strings.TrimRight("  "+ln, " ")
+			lines = append(lines, "  "+bodySt.Render(subj)+"  "+mutedSt.Render(rest))
 		}
 	}
 	return strings.Join(lines, "\n")

@@ -96,7 +96,9 @@ func (h *hubHead) lines(st *status) []string {
 	if len(h.rows) == 0 {
 		return nil
 	}
-	w := 0
+	// The hint starts in the lists' second column ("  " + nameColW + "  "):
+	// "› + " / "  + " take 4, so the label is padded to nameColW-2.
+	w := nameColW - 2
 	for _, r := range h.rows {
 		w = max(w, lipgloss.Width(r.label))
 	}
