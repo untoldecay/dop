@@ -260,3 +260,19 @@ func CycleApprovalTimeout(current int) int {
 	}
 	return ApprovalTimeoutDefaultSeconds
 }
+
+// RememberPhoneRelay saves url as the phone_relay preference after a
+// successful pairing when it differs from the saved one, so the next
+// pairing does not ask again. Reports whether it saved.
+func RememberPhoneRelay(paths *config.Paths, url string) (bool, error) {
+	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	p := Load(paths)
+	if url == "" || url == strings.TrimRight(p.PhoneRelay, "/") {
+		return false, nil
+	}
+	p.PhoneRelay = url
+	if err := Save(paths, p); err != nil {
+		return false, err
+	}
+	return true, nil
+}

@@ -364,6 +364,14 @@ type phonePairView struct {
 	// swap both.
 	adminPub func() ([]byte, error)
 	store    func(stdin string) string
+	// askedRelay: no relay was configured, the operator typed (or
+	// kept the prefilled) URL; a successful pairing saves it as the
+	// phone_relay preference. pairedRelay is the relay of a phone
+	// already in the vault, the field's prefill.
+	askedRelay  bool
+	relaySaved  bool
+	prefilled   string
+	pairedRelay func() string
 }
 
 func newPhonePairView(c *admin.Client, p *config.Paths) *phonePairView {
@@ -382,13 +390,40 @@ func newPhonePairView(c *admin.Client, p *config.Paths) *phonePairView {
 	if d, err := time.ParseDuration(os.Getenv("DOP_PHONE_POLL")); err == nil && d > 0 {
 		v.poll = d
 	}
+	v.pairedRelay = func() string {
+		if c == nil {
+			return ""
+		}
+		vlt, _, err := loadVaultForListing(c, p)
+		if err != nil {
+			return ""
+		}
+		return pairedPhoneRelay(vlt.Phones)
+	}
 	v.relay.Placeholder = "https://relay.example.com"
 	if u := phone.RelayURL("", userprefs.Load(p).PhoneRelay); u != "" {
 		v.relay.SetValue(u)
 		v.step = pairStepOpen
+	} else {
+		v.askedRelay = true
 	}
 	return v
 }
+
+// pairedPhoneRelay is the relay of the most recently paired phone that
+// has one ("" when none).
+func pairedPhoneRelay(phones map[string]vault.Phone) string {
+	best, at := "", time.Time{}
+	for _, ph := range phones {
+		if ph.RelayURL != "" && (best == "" || ph.PairedAt.After(at)) {
+			best, at = ph.RelayURL, ph.PairedAt
+		}
+	}
+	return strings.TrimRight(best, "/")
+}
+
+// pairRelayMsg carries the prefill for the relay field.
+type pairRelayMsg struct{ url string }
 
 func (m *rootModel) openPairPhone() (tea.Model, tea.Cmd) {
 	v := newPhonePairView(m.adminClient, m.paths)
@@ -400,7 +435,8 @@ func (v *phonePairView) Init() tea.Cmd {
 	if v.step == pairStepOpen {
 		return tea.Batch(v.spinStart(), v.open())
 	}
-	return nil
+	look := v.pairedRelay
+	return func() tea.Msg { return pairRelayMsg{url: look()} }
 }
 func (v *phonePairView) Done() bool    { return v.done }
 func (v *phonePairView) Flash() string { return v.flash }
@@ -460,6 +496,13 @@ func (v *phonePairView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return v, cmd
 	}
 	switch mm := msg.(type) {
+	case pairRelayMsg:
+		if v.step == pairStepRelay && v.relay.Value() == "" && mm.url != "" {
+			v.relay.SetValue(mm.url)
+			v.relay.CursorEnd()
+			v.prefilled = mm.url
+		}
+		return v, nil
 	case pairOpenedMsg:
 		if mm.err != nil {
 			v.step, v.err = pairStepRelay, firstLine(mm.err.Error())
@@ -505,6 +548,13 @@ func (v *phonePairView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		v.step, v.err = pairStepDone, ""
 		v.flash = "Paired " + v.label + "."
+		if v.askedRelay {
+			// The next pairing does not ask again.
+			if ok, err := userprefs.RememberPhoneRelay(v.paths, v.sess.RelayURL); err == nil && ok {
+				v.relaySaved = true
+				v.flash = "Paired " + v.label + ". Relay saved for the next pairing."
+			}
+		}
 		s := v.sess
 		return v, func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -600,8 +650,12 @@ func (v *phonePairView) View() string {
 	w := v.wiz
 	switch v.step {
 	case pairStepRelay:
-		return w.screen(title, "", "Relay URL · the phone and this Mac meet there (set phone_relay to skip this)",
-			[]string{inputRow(&v.relay)}, "", v.err, "", wizKeys("next"))
+		helper := "Saved as the phone_relay preference once the phone is paired."
+		if v.relay.Value() != "" && v.relay.Value() == v.prefilled {
+			helper = "From a phone already paired; saved as phone_relay once paired."
+		}
+		return w.screen(title, "", "Relay URL · the phone and this Mac meet there",
+			[]string{inputRow(&v.relay)}, helper, v.err, "", wizKeys("next"))
 	case pairStepOpen:
 		return w.running(title, "Opening a pairing slot on "+v.relay.Value())
 	case pairStepWait:
@@ -641,8 +695,11 @@ func (v *phonePairView) View() string {
 		body = km.overlay(body, v.width, frameRows(v.height), v.help)
 		return frame(v.width, v.height, "Pair "+v.label, nil, "", body, status{err: v.err}.String(), km.footerLine(v.width, v.help))
 	case pairStepDone:
-		return w.doneScreen("Phone paired", [][2]string{{"phone", v.label}, {"device", v.resp.DeviceID}, {"fingerprint", v.keys.Fingerprint}},
-			"Try it: dop phone test", "")
+		rows := [][2]string{{"phone", v.label}, {"device", v.resp.DeviceID}, {"fingerprint", v.keys.Fingerprint}}
+		if v.relaySaved {
+			rows = append(rows, [2]string{"relay", v.sess.RelayURL + " (saved as phone_relay)"})
+		}
+		return w.doneScreen("Phone paired", rows, "Try it: dop phone test", "")
 	}
 	return frame(v.width, v.height, title, nil, "", []string{dangerSt.Render("  ! " + v.err)}, "", footer(v.width, hint("enter", "done")))
 }

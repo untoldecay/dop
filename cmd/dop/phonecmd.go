@@ -197,7 +197,24 @@ func runPhonePair(args []string) int {
 		fmt.Fprintf(os.Stderr, "dop phone pair: stored, but the relay did not take the confirmation (%v) — the phone may show it as pending\n", err)
 	}
 	fmt.Fprintf(os.Stderr, "dop phone pair: paired %s (%s). Try it: dop phone test\n", label, resp.DeviceID)
+	rememberPairRelay(paths, *relayFlag, sess.RelayURL)
 	return 0
+}
+
+// rememberPairRelay saves a relay passed with --relay as the phone_relay
+// preference once a pairing succeeded, so the next one needs no flag.
+// A relay from DOP_PHONE_RELAY or the preference itself is left alone.
+func rememberPairRelay(paths *config.Paths, flagVal, used string) {
+	if flagVal == "" {
+		return
+	}
+	saved, err := userprefs.RememberPhoneRelay(paths, used)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "dop phone pair: could not save the relay as the phone_relay preference: %v\n", err)
+	case saved:
+		fmt.Fprintf(os.Stderr, "dop phone pair: saved %s as the phone_relay preference\n", used)
+	}
 }
 
 // storePairedPhone saves a verified phone in the vault and audits it.

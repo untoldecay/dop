@@ -21,6 +21,8 @@ import (
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/phone"
 	"github.com/fray/dop/internal/phone/phonetest"
+	"github.com/fray/dop/internal/userprefs"
+	"github.com/fray/dop/internal/vault"
 )
 
 // hubRig is an unlocked admin install: fixture vault, one pending admin
@@ -326,6 +328,7 @@ func TestPhonePairFlow(t *testing.T) {
 	adminPub := bytes.Repeat([]byte{7}, 32)
 
 	pair := func(t *testing.T) (*phonePairView, *phonetest.Phone, chan string, *string) {
+		must(t, userprefs.Save(paths, userprefs.Prefs{})) // no phone_relay: the flow asks
 		v := newPhonePairView(nil, paths)
 		v.poll = 10 * time.Millisecond
 		v.adminPub = func() ([]byte, error) { return adminPub, nil }
@@ -398,9 +401,43 @@ func TestPhonePairFlow(t *testing.T) {
 		if st := <-done; st != "confirmed" {
 			t.Fatalf("phone saw %q, want confirmed", st)
 		}
+		if out := ansi.Strip(v.View()); !strings.Contains(out, "saved as phone_relay") {
+			t.Fatalf("done screen should say the relay was saved:\n%s", out)
+		}
 		v.Update(walkKey("enter"))
-		if !v.Done() || !strings.Contains(v.Flash(), "Paired Test iPhone") {
+		if !v.Done() || !strings.Contains(v.Flash(), "Paired Test iPhone") || !strings.Contains(v.Flash(), "Relay saved") {
 			t.Fatalf("done %v flash %q", v.Done(), v.Flash())
+		}
+		// dop-c6l.6: the typed relay is the phone_relay preference now,
+		// so the next pairing opens the slot without asking.
+		if got := userprefs.Load(paths).PhoneRelay; got != srv.URL {
+			t.Fatalf("phone_relay = %q, want %q", got, srv.URL)
+		}
+		if next := newPhonePairView(nil, paths); next.step != pairStepOpen || next.relay.Value() != srv.URL {
+			t.Fatalf("next pairing: step %d relay %q", next.step, next.relay.Value())
+		}
+	})
+
+	t.Run("prefill from a paired phone", func(t *testing.T) {
+		must(t, userprefs.Save(paths, userprefs.Prefs{}))
+		v := newPhonePairView(nil, paths)
+		v.pairedRelay = func() string {
+			return pairedPhoneRelay(map[string]vault.Phone{
+				"a": {RelayURL: "https://old.example.com", PairedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+				"b": {RelayURL: "https://new.example.com/", PairedAt: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)},
+				"c": {PairedAt: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)},
+			})
+		}
+		v.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+		v.Update(v.Init()())
+		out := ansi.Strip(v.View())
+		if v.step != pairStepRelay || v.relay.Value() != "https://new.example.com" || !strings.Contains(out, "phone already paired") {
+			t.Fatalf("relay field should hold the newest paired phone's relay: step %d %q\n%s", v.step, v.relay.Value(), out)
+		}
+		// A relay from the preference wins over the prefill.
+		must(t, userprefs.Save(paths, userprefs.Prefs{PhoneRelay: "https://pref.example.com"}))
+		if v := newPhonePairView(nil, paths); v.step != pairStepOpen || v.relay.Value() != "https://pref.example.com" || v.askedRelay {
+			t.Fatalf("preference: step %d relay %q asked %v", v.step, v.relay.Value(), v.askedRelay)
 		}
 	})
 

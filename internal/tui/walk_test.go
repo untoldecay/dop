@@ -1571,7 +1571,9 @@ func walkDevices(w *walker) {
 	open()
 	w.keys("enter")
 	w.dump("pair-relay", "Pair phone · relay URL (none configured)", "key")
-	w.keys("relay.example.com", "enter")
+	w.send("pairRelayMsg", pairRelayMsg{url: "https://relay.example.com"})
+	w.dump("pair-relay-prefilled", "Pair phone · relay prefilled from a paired phone", "key")
+	w.keys("ctrl+u", "relay.example.com", "enter")
 	w.dump("pair-relay-bad", "Pair phone · relay URL must be https", "edge")
 	w.keys("ctrl+u", "https://relay.example.com", "enter")
 	w.dump("pair-opening", "Pair phone · opening the slot")
@@ -1597,6 +1599,7 @@ func walkDevices(w *walker) {
 	w.dump("pair-done", "Pair phone · paired")
 	w.keys("enter")
 	w.dump("pair-done-flash", "Devices · paired (flash)")
+	must(w.t, userprefs.Save(w.paths, userprefs.Prefs{})) // later flows start with no relay saved
 	w.writeVault(walkVault)
 }
 
