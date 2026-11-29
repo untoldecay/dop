@@ -54,7 +54,8 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | Approval UX | 5-minute pending-claim window | Comfortable scan + unlock + type, bounded attacker window. | v1.0 |
 | Approval UX | Rate limiting | 8 attempts shared across web + CLI (attacker can't bypass web counters from CLI). | v1.6.3 |
 | Approval UX | SAS verification code | 6-digit code admin + approver verify out-of-band; defends against DNS/BGP tunnel hijack. | v1.0 |
-| TUI | Hierarchical menu | 6 primaries (Add / Issue / List / Remove / Vault / More). Verbs, not categories. 1-5 + M keyboard jumps. | v1.13.0-rc19 |
+| TUI | Object hubs | 6 primaries: Integrations (Services + Grants tabs), Agents, Devices, Team, Vault, More; 1-5 + M jump. Each hub's first rows create (New integration, New grant, New identity, Pair phone, Add machine, Invite member, Add by key); the list follows with its row actions (`enter` / `e` / `r`, `g` group, `m` move). Removing from a row reaches the same flows the old Remove menu did (a team member through the rotation checklist). Replaces the v1.13 Add / Issue / List / Remove menu. | v1.22 |
+| TUI | Pair phone | Devices › Pair phone: QR + link, waits for the phone, shows its fingerprint to compare, asks the approval passphrase, stores it. Paired phones listed under Devices; `r` removes one. | v1.22 |
 | TUI | Preset pickers | Scope, kind, protection, probe, advanced fields — same shape across every form. `other…` escape to free-text. | v1.13.0-rc7 |
 | TUI | Token drill-down | Enter on an integration → token picker → view/edit scope/rotate value/remove per token. | v1.13.0-rc16 |
 | TUI | Integration-level edit | `e` on the list opens kind/description/URL form; pre-populated with current values. | v1.13.0-rc16 |
@@ -63,7 +64,7 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | TUI | Shared metadata block | Same renderer across integration drill-down and detail pane. Single source of truth for field order + empty-row logic. | v1.13.0-rc17 |
 | TUI | `kvLine` detail helper | Shared label-padded row renderer across every detail pane (integration / grant / bearer). | v1.13.0-rc18 |
 | TUI | `\|` separators | Mole-style keybinding legends in every help footer. | v1.13.0-rc20 |
-| TUI | Pending-claim banner | `a` from the main menu opens the inline approver when a claim is live. | v1.7 |
+| TUI | Pending-claim banner | `a` from the main menu opens the inline approver when a claim or lease request is live; with only answered admin invites pending it jumps to Team › Pending. | v1.7 |
 | TUI | Settings `f` toggle | Toggles AllowFileKeys; TUI prefs stored in `tui-prefs.yaml`. | v1.9 |
 | TUI | Rotate value stdin flow | Masked input in TUI → `--value-stdin` to CLI → never on argv. | v1.13.0-rc16 |
 | Audit log | Append-only JSONL | `<Logs>/audit.jsonl`, mode 0600, atomic via POSIX O_APPEND. | v1.0 |

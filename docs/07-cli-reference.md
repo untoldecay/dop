@@ -287,7 +287,7 @@ dop integration protect --name <N> --remove-owner bob
 | `--remove-owner` | "" | Comma-separated admins to remove. The protector cannot be removed; unprotect instead. |
 | `--passphrase-stdin` | false | Read the approval passphrase from stdin. |
 
-Only a current owner may run it. In the TUI: List › Integrations › open one › **Owners**.
+Only a current owner may run it. In the TUI: Integrations › open one › **Owners**.
 
 ### `dop integration remove`
 
@@ -688,7 +688,9 @@ A phone's signature stands in for the approval passphrase only because pairing t
 
 ### `dop phone pair`
 
-Shows a QR code and a `dopphone://pair?…` link for the app (it carries this admin's public key, the card signer), waits for the phone, checks its proof, shows its name and fingerprint, asks the approval passphrase, stores it in the vault and tells the phone. Compare the fingerprint with the one on the phone before you type the passphrase.
+Shows a QR code and a `dopphone://pair?…` link for the app (it carries this admin's public key, the card signer), waits for the phone, checks its proof, shows its name and fingerprint, asks the approval passphrase, stores it in the vault and tells the phone. Compare the fingerprint with the one on the phone before you type the passphrase. The TUI does the same from Devices › **Pair phone** (it asks for the relay URL when none is set), and lists and removes paired phones there.
+
+The passphrase is asked after the phone answers, so without a terminal (a script, an agent's shell) `dop phone pair` and `dop phone remove` stop before anything else with `run this in a terminal, or pass --passphrase-stdin`. Every passphrase prompt says the same when it has no terminal to read from.
 
 ```
 dop phone pair [--relay URL] [--name LABEL] [--passphrase-stdin] [--wait 10m]

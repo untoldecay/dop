@@ -44,10 +44,10 @@ Sleep 2s
 Show
 
 Sleep 800ms
-# Menu: cursor already on Add.
+# Menu: cursor already on Integrations.
 Enter
 Sleep 900ms
-# Add › Integration.
+# Integrations hub: cursor on New integration.
 Enter
 Sleep 1.5s
 # New integration.
@@ -89,6 +89,8 @@ Hide
 Enter
 Sleep 800ms
 Type "q"
+Sleep 300ms
+Type "q"
 Sleep 800ms
 
 # ── 2 · Issue a scoped bearer ─────────────────────────────────────
@@ -103,8 +105,11 @@ Sleep 2s
 Show
 
 Sleep 800ms
+# Agents hub, cursor on New identity.
 Down
 Sleep 700ms
+Enter
+Sleep 1.2s
 Enter
 Sleep 1.5s
 Type "research-agent"
@@ -143,6 +148,8 @@ Sleep 3.2s
 Hide
 Enter
 Sleep 800ms
+Type "q"
+Sleep 300ms
 Type "q"
 Sleep 800ms
 
@@ -186,21 +193,14 @@ Sleep 2s
 Show
 
 Sleep 800ms
-# List.
-Down
-Sleep 300ms
-Down
-Sleep 500ms
-Enter
-Sleep 900ms
-# List › Bearers.
-Down
-Sleep 300ms
+# Agents.
 Down
 Sleep 500ms
 Enter
 Sleep 2.5s
-# research-agent.
+# research-agent (below New identity).
+Down
+Sleep 300ms
 Down
 Sleep 600ms
 Enter
@@ -226,6 +226,8 @@ Sleep 1.2s
 Escape
 Sleep 600ms
 Type "q"
+Sleep 300ms
+Type "q"
 Sleep 800ms
 
 # ── 5 · Revoke it ─────────────────────────────────────────────────
@@ -240,19 +242,14 @@ Sleep 2s
 Show
 
 Sleep 800ms
-Down
-Sleep 300ms
-Down
-Sleep 500ms
-Enter
-Sleep 900ms
-Down
-Sleep 300ms
+# Agents.
 Down
 Sleep 500ms
 Enter
 Sleep 2.5s
-# research-agent.
+# research-agent (below New identity).
+Down
+Sleep 300ms
 Down
 Sleep 600ms
 Enter

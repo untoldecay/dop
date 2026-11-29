@@ -40,7 +40,7 @@ Give the user these steps. They do them, not you:
 3. **Run `dop`**, pick **New setup**, choose an admin passphrase and an approval
    passphrase (keep both somewhere safe), then **Attach vault** with the repo's
    URL (`https://github.com/<them>/dop-vault`).
-4. **Add their first tool** in the app (Add › Integration, e.g. a Notion or
+4. **Add their first tool** in the app (Integrations › New integration, e.g. a Notion or
    GitHub token).
 5. **Send you the vault URL.** Only the URL; nothing else from that machine.
 
@@ -105,7 +105,7 @@ place a bearer and a PIN belong on your command line (standing rule 2). It
 creates your own key on this machine and sends the claim to the vault; the
 claim waits for the user's confirmation, and once it is done the bearer is
 useless without your key, so don't treat the paste as a leak. Then tell the user: *"Please approve me: on your computer,
-Bearers › Pending (or the banner), with your approval passphrase."*
+Agents › Pending (or the banner), with your approval passphrase."*
 
 `DOP_ALLOW_FILE_KEYS=1` lets your key live in a file, which is expected on a
 server with no secure chip. `dop doctor` then warns that the key is
