@@ -47,7 +47,9 @@ run_e2e() {
     # E2E tests need the compiled binary.
     gray "  building dop binary..."
     go build -o dop ./cmd/dop
-    trap 'rm -f dop' EXIT
+    # v1_credential_helper.sh drives the git credential shim too.
+    go build -o dop-credential-git ./cmd/dop-credential-git
+    trap 'rm -f dop dop-credential-git' EXIT
 
     # Fast smoke checks — would have caught v1.0.0's missing-TUI regression.
     if ! ./dop help 2>&1 | grep -q "interactive TUI"; then

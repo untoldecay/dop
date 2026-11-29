@@ -83,5 +83,5 @@ echo "=== [4] DOP_ALLOW_ADMIN_SHRINK=1 lets a legitimate remove through"
 DOP_ALLOW_ADMIN_SHRINK=1 "$DOP" token issue --no-bind --grants notion.read --name after-allow >/dev/null 2>&1
 pass "escape hatch works when explicitly set"
 
-pkill -9 -f "dop admin __session-daemon" 2>/dev/null || true
+pkill -9 -f "__session-daemon --sock $WORKROOT/" 2>/dev/null || true  # this test's daemons only (dop-y20)
 echo "V1.10.4 admin-guard e2e: PASS"

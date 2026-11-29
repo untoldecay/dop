@@ -64,9 +64,12 @@ B2=$(echo "$out" | grep -E '^tok_1' | head -1)
 P2=$(echo "$out" | grep -E '^[A-Z]{2}-[A-Z]{2}-[A-Z]{2}$' | head -1)
 DOP_TOKEN="$B2" DOP_ALLOW_FILE_KEYS=1 "$DOP" claim --skip-approval --key-type p256 "$P2" >/dev/null 2>&1 || fail "p256 claim failed"
 "$DOP" token rotate p256-agent >/dev/null 2>&1 || fail "rotate failed"
-"$DOP" token show p256-agent 2>&1 | grep -q "binding.kind: pubkey" || fail "rotated record should be pubkey-bound"
+# Capture first: under pipefail, grep -q exits at the match and dop dies of SIGPIPE (141) on its next line.
+show=$("$DOP" token show p256-agent 2>&1)
+echo "$show" | grep -q "binding.kind: pubkey" || { echo "$show"; fail "rotated record should be pubkey-bound"; }
 out=$("$DOP" token repin --subject p256-agent --reclaim 2>&1)
 echo "$out" | grep -qE '^[A-Z]{2}-[A-Z]{2}-[A-Z]{2}$' || { echo "$out"; fail "--reclaim refused a rotated bearer"; }
-"$DOP" token show p256-agent 2>&1 | grep -q "binding.kind: pin" || fail "reclaimed bearer should be PIN-bound"
+show=$("$DOP" token show p256-agent 2>&1)
+echo "$show" | grep -q "binding.kind: pin" || { echo "$show"; fail "reclaimed bearer should be PIN-bound"; }
 pass "rotated bearer re-issued for a new claim"
 echo "V1.18.1 reissue-reclaim e2e: PASS"

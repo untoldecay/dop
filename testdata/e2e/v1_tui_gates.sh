@@ -7,6 +7,11 @@ DOP="${DOP_BIN:-$(pwd)/dop}"
 [[ -x "$DOP" ]] || { echo "no dop"; exit 2; }
 pass() { echo "  ✓ $*"; }
 fail() { echo "  ✗ $*" >&2; exit 1; }
+# A sandbox HOME: a bare `dop` reads the install it finds, never the operator's.
+WORKROOT=$(mktemp -d /tmp/dop-tui-gates-XXXX)
+trap 'rm -rf "$WORKROOT"' EXIT
+export HOME="$WORKROOT/home"
+mkdir -p "$HOME"
 
 echo "=== [1] no TTY on stdin → prints usage, no hang"
 out=$("$DOP" < /dev/null 2>&1 || true)
