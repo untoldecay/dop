@@ -49,13 +49,14 @@ builds:
     # legacy ed25519 file storage with a loud stderr warning and
     # `dop doctor` reports the codesign state.
     #
-    # DOP_SIGN_IDENTITY is the SHA-1 of a codesigning identity in the
-    # local Keychain — see `security find-identity -v -p codesigning`.
-    # Skipped silently if the env var isn't set, so `goreleaser
-    # release --snapshot` in unattended CI still works.
+    # Signing is done by scripts/sign-darwin.sh (see docs/RELEASING.md):
+    # DOP_SIGN_IDENTITY (SHA-1, or "auto") must belong to team
+    # DOP_SIGN_TEAM (default HX9P9MZK55) or the build fails. Unset =
+    # ad-hoc: fine for --snapshot, refused on a real tag unless
+    # DOP_ALLOW_ADHOC=1.
     hooks:
       post:
-        - cmd: sh -c 'if [ -n "$DOP_SIGN_IDENTITY" ]; then codesign --force --sign "$DOP_SIGN_IDENTITY" --options runtime --timestamp "{{ .Path }}" && codesign --display --verbose=2 "{{ .Path }}" 2>&1 | grep -E "Authority|TeamIdentifier"; else echo "[warn] DOP_SIGN_IDENTITY not set — binary will be adhoc-signed (Gatekeeper warns on download; Secure Enclave works on any build since v1.20.0)"; fi'
+        - cmd: sh scripts/sign-darwin.sh "{{ .Path }}" "{{ .IsSnapshot }}"
   # Linux stays cgo-free — no SE there anyway, and pure-Go static
   # binaries cross-compile cleanly for both arches.
   - id: dop-linux
