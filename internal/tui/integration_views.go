@@ -705,7 +705,7 @@ const (
 	grantStageDone
 )
 
-// addGrantView is the grant form on its own: Add › Grant, or a on an
+// addGrantView is the grant form on its own: Integrations › Grants › New grant, or a on an
 // integration's Grants tab (integration pre-filled).
 type addGrantView struct {
 	wiz
@@ -824,7 +824,7 @@ func (v *addGrantView) View() string {
 		return v.review(title, "Save "+g.id.val()+"?", rows, "save", false, v.err)
 	}
 	if len(g.integ.opts) == 0 {
-		return v.notice(title, bodySt.Render("  No integrations yet. Add one first: Add › Integration."))
+		return v.notice(title, bodySt.Render("  No integrations yet. Add one first: Integrations › New integration."))
 	}
 	rows := g.rows()
 	km := v.form.formKeys(rows, "Review")

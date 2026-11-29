@@ -944,6 +944,21 @@ type listView struct {
 
 	tbl           *table.Model // list-mode renderer; v.cursor stays the source of truth
 	width, height int
+
+	// Agents hub: the New identity row above the list, the hub title.
+	head  hubHead
+	title string
+}
+
+func (v *listView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) { return v.head.takeOpen() }
+func (v *listView) SetFlash(f string)                               { v.flash = f }
+
+// screenTitle is the list's title: the hub's when it is one.
+func (v *listView) screenTitle() string {
+	if v.title != "" {
+		return v.title
+	}
+	return "Bearers"
 }
 
 // repinTTLPresets — common PIN validity windows offered on repin.
@@ -1281,6 +1296,9 @@ func cliErr(e string) string {
 func (v *listView) updateListMode(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 	vis := v.visible()
 	v.err = ""
+	if v.head.key(mm.String(), &v.cursor, v.rowCount()) {
+		return v, nil
+	}
 	if v.tab == listTabPending {
 		switch k := mm.String(); k {
 		case "enter", "a":
@@ -1499,7 +1517,7 @@ func (v *listView) runAction(a listAction) (tea.Model, tea.Cmd) {
 	case "+":
 		// vault grants minus the ones already on this bearer.
 		if !v.prepareGrantPicker() {
-			v.err = "No grants left to add. Add one first: Add › Grant."
+			v.err = "No grants left to add. Add one first: Integrations › Grants › New grant."
 			return v, nil
 		}
 		v.pendingAction, v.mode = "add", listModeGrantPick
@@ -1984,9 +2002,9 @@ func (v *listView) View() string {
 	}
 	switch {
 	case !v.loaded:
-		return frame(width, height, "Bearers", nil, "", []string{mutedSt.Render("  loading…")}, "", "")
+		return frame(width, height, v.screenTitle(), nil, "", []string{mutedSt.Render("  loading…")}, "", "")
 	case v.loadErr != "":
-		return frame(width, height, "Bearers", nil, "", []string{v.loadErr}, "", footer(width, keyBack))
+		return frame(width, height, v.screenTitle(), nil, "", []string{v.loadErr}, "", footer(width, keyBack))
 	}
 	switch v.mode {
 	case listModeAction:
@@ -2028,9 +2046,10 @@ func (v *listView) View() string {
 	}
 	st := status{err: v.err, flash: v.flash}
 	var body []string
+	onRow := !v.head.on()
 	switch {
 	case v.tab == listTabPending && len(v.pending) > 0:
-		body = v.renderPending()
+		body = v.renderPending(onRow)
 		row := v.pending[v.cursor]
 		h := "key " + midTrunc(row.pubkey, 24)
 		if row.keyType != "" {
@@ -2042,37 +2061,41 @@ func (v *listView) View() string {
 	case len(vis) > 0:
 		// The table gets the body rows the open help leaves, so 16+
 		// bearers scroll inside it while status and footer stay put.
-		rows := frameRows(height)
+		rows := frameRows(height) - v.head.height()
 		if v.help {
 			rows -= len(km.helpLines(width)) + 1
 		}
-		body = append(body, v.renderTable(vis, width, rows))
+		body = append(body, v.renderTable(vis, width, rows, onRow))
 		st.setHint(v.rowHint(vis[v.cursor]))
 	case v.revoked():
 		body = append(body, bodySt.Render("  No revoked bearers."))
 	case len(v.capabilities) == 0:
-		body = append(body, bodySt.Render("  No bearers yet. Issue one from the menu: Issue."))
+		body = append(body, bodySt.Render("  No bearers yet."))
 	default:
-		body = append(body, bodySt.Render("  No active bearers. Issue one from the menu: Issue."))
+		body = append(body, bodySt.Render("  No active bearers."))
 	}
-	if v.rowCount() == 0 {
+	if !onRow {
+		st.hint = ""
+		km.short = []key.Binding{keyOpen, hint("tab", other), keyBack}
+	} else if v.rowCount() == 0 {
 		km.short = km.short[1:] // nothing to open / approve
 		if v.tab == listTabPending {
 			km.short = km.short[1:] // nor reject
 		}
 	}
+	body = append(v.head.lines(&st), body...)
 	body = km.overlay(body, width, frameRows(height), v.help)
-	return frame(width, height, "Bearers", tabs, "", body, st.String(), km.footerLine(width, v.help))
+	return frame(width, height, v.screenTitle(), tabs, "", body, st.String(), km.footerLine(width, v.help))
 }
 
 // renderPending is the Pending tab body: subject, where the claim came
 // from (PIN or remote host), and how long it stays approvable.
-func (v *listView) renderPending() []string {
+func (v *listView) renderPending(focused bool) []string {
 	body := []string{"  " + mutedSt.Render(padTrunc("subject", 24)+"  "+padTrunc("from", 22)+"  expires")}
 	for i, r := range v.pending {
 		cells := padTrunc(r.subject, 24) + "  " + padTrunc(r.where(), 22)
 		left := "in " + humanDuration(time.Until(r.expiresAt))
-		if i == v.cursor {
+		if i == v.cursor && focused {
 			body = append(body, focusSt.Render("› "+cells+"  "+left))
 		} else {
 			body = append(body, "  "+bodySt.Render(cells)+"  "+mutedSt.Render(left))
@@ -2188,7 +2211,7 @@ func (v *listView) rowHint(i int) string {
 // renderTable lays the visible bearers out with bubbles/table: subject
 // (24, … truncated), expires (relative), grants (rest). v.cursor stays
 // the source of truth; the table is only the renderer.
-func (v *listView) renderTable(vis []int, width, avail int) string {
+func (v *listView) renderTable(vis []int, width, avail int, focused bool) string {
 	rows := make([]table.Row, 0, len(vis))
 	for _, i := range vis {
 		c := v.capabilities[i]
@@ -2199,7 +2222,11 @@ func (v *listView) renderTable(vis []int, width, avail int) string {
 		v.tbl = &t
 	}
 	t := v.tbl
-	t.SetStyles(table.Styles{Header: mutedSt.PaddingRight(2), Cell: lipgloss.NewStyle().PaddingRight(2), Selected: focusSt})
+	sel := focusSt
+	if !focused {
+		sel = lipgloss.NewStyle() // a hub create row has the cursor
+	}
+	t.SetStyles(table.Styles{Header: mutedSt.PaddingRight(2), Cell: lipgloss.NewStyle().PaddingRight(2), Selected: sel})
 	exp := "expires"
 	if v.revoked() {
 		exp = "expired"

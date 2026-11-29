@@ -70,16 +70,16 @@ type nameItem struct{ name, desc string }
 
 func (i nameItem) FilterValue() string { return i.name }
 
-type nameDelegate struct{}
+type nameDelegate struct{ off bool } // off: no row has the cursor (a hub create row has it)
 
 func (nameDelegate) Height() int                         { return 1 }
 func (nameDelegate) Spacing() int                        { return 0 }
 func (nameDelegate) Update(tea.Msg, *list.Model) tea.Cmd { return nil }
-func (nameDelegate) Render(w io.Writer, m list.Model, index int, li list.Item) {
+func (d nameDelegate) Render(w io.Writer, m list.Model, index int, li list.Item) {
 	it := li.(nameItem)
 	name := padTrunc(it.name, nameColW)
 	desc := ansi.Truncate(it.desc, max(m.Width()-nameColW-4, 0), "…")
-	if index == m.Index() {
+	if index == m.Index() && !d.off {
 		fmt.Fprint(w, focusSt.Render("› "+name+"  "+desc))
 		return
 	}
@@ -99,7 +99,8 @@ func newNameList() list.Model {
 func nameListBody(l *list.Model, col2 string, cursor, width, rows int) []string {
 	// ponytail: one page stays one page (+2 for the pagination slot), dots only past a page.
 	l.SetSize(width, max(3, min(rows-1, len(l.Items())+2)))
-	l.Select(cursor)
+	l.SetDelegate(nameDelegate{off: cursor < 0})
+	l.Select(max(cursor, 0))
 	return []string{"  " + mutedSt.Render(padTrunc("name", nameColW)+"  "+col2), l.View()}
 }
 

@@ -425,7 +425,7 @@ func (v *inviteView) View() string {
 	case inviteStepWaiting:
 		url := displayOr(v.vaultURL, "<vault URL>")
 		rows := [][2]string{{what, label}, {"PIN", v.pin}, {"they run", "dop admin join " + url + " " + v.pin}}
-		note := "Approve later from List > Team > Pending."
+		note := "Approve later from Team › Pending."
 		if v.shareIdentity {
 			note = "Shared identity: the join completes without your approval."
 		}
@@ -455,7 +455,7 @@ func (v *inviteView) View() string {
 	var input []string
 	switch v.step {
 	case inviteStepName:
-		prompt, helper = "Label for the new "+what, "Shown in List > Team."
+		prompt, helper = "Label for the new "+what, "Shown under Team."
 		input = []string{inputRow(&v.nameBuf)}
 	case inviteStepIdentity:
 		prompt = "Identity of " + label

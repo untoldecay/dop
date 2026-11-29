@@ -117,6 +117,11 @@ type rootModel struct {
 	help          bool   // ? expanded help on the menu
 
 	pendingCount int // v1.7 — surfaced as a banner above the menu
+	teamReady    int // admin invites answered and waiting for approval (banner too)
+
+	// stack holds the hubs a flow was opened over (create rows, row
+	// actions like removing a team member); a done child pops back.
+	stack []tea.Model
 
 	// rc7h — session-expiry guard. When a leaf dispatch sees a locked
 	// session, it stashes the target fn here and fires the osascript
@@ -232,6 +237,7 @@ func (m *rootModel) refreshState() {
 	// (local PIN claims + remote claims staged in the vault repo).
 	rows, _ := pendingRows(paths)
 	m.pendingCount = len(rows)
+	m.teamReady = teamReadyCount(paths)
 }
 
 func (m *rootModel) rebuildMenu() {
@@ -275,43 +281,15 @@ func (m *rootModel) rebuildMenu() {
 			{label: "Quit", hint: "exit", key: "q", fn: (*rootModel).quit},
 		}
 	case m.install == installAdmin && m.session == sessionUnlocked:
-		// v1.13.0-rc19 — hierarchical menu. Six primaries (1-5 + M).
-		// Every leaf still calls an existing openX method — this is a
-		// pure layout refactor; no feature is added or removed.
+		// Object hubs (dop-c6l): 1-4 open one screen per object, its
+		// create rows first, then its list and row actions. Vault and
+		// More keep their sub-menus.
 		m.menu = nil
 		m.groups = []menuGroup{
-			{
-				label: "Add", hint: "service, grant, device, team member", key: "1", sync: true,
-				items: []menuItem{
-					{label: "Integration", hint: "a service and its first credential", fn: (*rootModel).openAddIntegration},
-					{label: "Grant", hint: "map a name to a credential", fn: (*rootModel).openAddGrant},
-					{label: "Device", hint: "invite another machine of yours", fn: (*rootModel).openInviteDevice},
-					{label: "Team member", hint: "invite another admin", fn: (*rootModel).openInviteMember},
-					{label: "Team member by key", hint: "add an admin with their public keys", fn: (*rootModel).openTeamAdd},
-				},
-			},
-			{
-				label: "Issue", hint: "hand a bearer to an agent", key: "2", sync: true,
-				direct: (*rootModel).openIssue,
-			},
-			{
-				label: "List", hint: "integrations, grants, bearers, team", key: "3", sync: true,
-				items: []menuItem{
-					{label: "Integrations", hint: "services and their credentials", fn: (*rootModel).openIntegrationList},
-					{label: "Grants", hint: "names mapped to credentials", fn: (*rootModel).openGrantList},
-					{label: "Bearers", hint: "issued bearers", fn: (*rootModel).openList},
-					{label: "Team", hint: "all admins", fn: (*rootModel).openTeamList},
-				},
-			},
-			{
-				label: "Remove", hint: "revoke a bearer, drop a grant, retire a service", key: "4", sync: true,
-				items: []menuItem{
-					{label: "Bearer", hint: "revoke an issued bearer", fn: (*rootModel).openRevoke},
-					{label: "Grant", hint: "drop a grant", fn: (*rootModel).openGrantRemove},
-					{label: "Integration", hint: "retire a service or some of its credentials", fn: (*rootModel).openIntegrationRemove},
-					{label: "Team member", hint: "with rotation checklist", fn: (*rootModel).openTeamRemove},
-				},
-			},
+			{label: "Integrations", hint: "services, credentials, grants", key: "1", sync: true, direct: (*rootModel).openIntegrationsHub},
+			{label: "Agents", hint: "identities and their bearers", key: "2", sync: true, direct: (*rootModel).openAgentsHub},
+			{label: "Devices", hint: "paired phones and your machines", key: "3", sync: true, direct: (*rootModel).openDevicesHub},
+			{label: "Team", hint: "admins and pending invites", key: "4", sync: true, direct: (*rootModel).openTeamHub},
 			{
 				label: "Vault", hint: "status, pull, push, doctor", key: "5",
 				items: []menuItem{
@@ -424,6 +402,9 @@ func (m *rootModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if m.child != nil {
 		child, cmd := m.child.Update(msg)
+		if d, ok := child.(doner); ok && d.Done() && len(m.stack) > 0 {
+			return m.popChild(child, cmd)
+		}
 		if d, ok := child.(doner); ok && d.Done() {
 			// Post-child: refresh state and go back to the menu.
 			m.child = nil
@@ -438,6 +419,11 @@ func (m *rootModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 		m.child = child
+		if o, ok := child.(opener); ok {
+			if fn := o.takeOpen(); fn != nil {
+				return m.openOver(fn, cmd)
+			}
+		}
 		return m, cmd
 	}
 	// Root menu key routing.
@@ -582,6 +568,9 @@ func (m *rootModel) updateGroupsMenu(km tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.pendingCount > 0 {
 			return m.syncThen((*rootModel).openPendingApprove)
 		}
+		if m.teamReady > 0 {
+			return m.guardAdminAction(withVaultSync((*rootModel).openTeamPending))
+		}
 	}
 	if m.inGroup < 0 {
 		// At the top level — show the six primaries.
@@ -714,7 +703,7 @@ func (m *rootModel) viewMenu() string {
 		}
 		k.full = [][]key.Binding{{keyMove, keyOpen, keyQuit}, keys}
 	}
-	if m.pendingCount > 0 {
+	if m.pendingCount+m.teamReady > 0 {
 		k.full[0] = append(k.full[0], hint("a", "review pending"))
 	}
 
@@ -737,8 +726,13 @@ func (m *rootModel) viewMenu() string {
 	body = k.overlay(body, m.width, frameRows(m.height), m.help)
 
 	st := m.st
-	if m.pendingCount > 0 {
+	switch {
+	case m.pendingCount > 0 && m.teamReady > 0:
+		st.setHint(fmt.Sprintf("! %s and %s pending, press a to review", plural(m.pendingCount, "claim"), plural(m.teamReady, "team invite")))
+	case m.pendingCount > 0:
 		st.setHint(fmt.Sprintf("! %s pending, press a to review", plural(m.pendingCount, "claim")))
+	case m.teamReady > 0 && len(m.groups) > 0:
+		st.setHint(fmt.Sprintf("! %s to approve, press a to review", plural(m.teamReady, "team invite")))
 	}
 	return frame(m.width, m.height, title, nil, m.stateLine(), body, st.String(), k.footerLine(m.width, m.help))
 }
@@ -825,11 +819,84 @@ func (m *rootModel) openSettings() (tea.Model, tea.Cmd) {
 	return m, m.child.Init()
 }
 
-func (m *rootModel) openList() (tea.Model, tea.Cmd) {
+// --- hubs (dop-c6l) ---
+
+// openOver opens fn over the current child (a hub); the hub comes back
+// when that flow is done. The admin session is checked first, like a
+// menu leaf.
+func (m *rootModel) openOver(fn func(*rootModel) (tea.Model, tea.Cmd), cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	_, c := m.guardAdminAction(func(m *rootModel) (tea.Model, tea.Cmd) {
+		m.stack = append(m.stack, m.child)
+		return fn(m)
+	})
+	return m, tea.Batch(cmd, c)
+}
+
+// popChild closes a flow opened over a hub: the hub is back, with the
+// flow's flash, and re-reads the vault.
+func (m *rootModel) popChild(done tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	n := len(m.stack)
+	prev := m.stack[n-1]
+	m.stack = m.stack[:n-1]
+	m.child = prev
+	if fm, ok := done.(flasher); ok && fm.Flash() != "" {
+		if fs, ok := prev.(flashSetter); ok {
+			fs.SetFlash(fm.Flash())
+		}
+	}
+	m.refreshState()
+	var reload tea.Cmd
+	if r, ok := prev.(reloader); ok {
+		reload = r.Reload()
+	}
+	return m, tea.Batch(cmd, reload)
+}
+
+func (m *rootModel) openIntegrationsHub() (tea.Model, tea.Cmd) {
+	m.child = newIntegrationsHub(m)
+	return m, m.child.Init()
+}
+
+// newAgentsHub is the bearers list under its New identity row.
+func (m *rootModel) newAgentsHub() *listView {
 	v := newListView(m.adminClient, m.paths)
 	v.width, v.height = m.width, m.height
-	m.child = v
+	v.title = "Agents"
+	v.head = newHubHead(hubRow{"New identity", "hand a bearer to an agent", (*rootModel).openIssue})
+	return v
+}
+
+func (m *rootModel) openAgentsHub() (tea.Model, tea.Cmd) {
+	m.child = m.newAgentsHub()
 	m.screen = screenList
+	return m, m.child.Init()
+}
+
+func (m *rootModel) openDevicesHub() (tea.Model, tea.Cmd) {
+	m.child = newDevicesView(m.adminClient, m.paths)
+	return m, m.child.Init()
+}
+
+func (m *rootModel) newTeamHub() *teamListView {
+	v := newTeamListView(m.adminClient, m.paths)
+	v.head = newHubHead(
+		hubRow{"Invite member", "invite another admin", (*rootModel).openInviteMember},
+		hubRow{"Add by key", "add an admin with their public keys", (*rootModel).openTeamAdd},
+	)
+	return v
+}
+
+func (m *rootModel) openTeamHub() (tea.Model, tea.Cmd) {
+	m.child = m.newTeamHub()
+	return m, m.child.Init()
+}
+
+// openTeamPending is the banner's jump to team invites waiting for approval.
+func (m *rootModel) openTeamPending() (tea.Model, tea.Cmd) {
+	v := m.newTeamHub()
+	v.tab = teamTabPending
+	v.head.toList()
+	m.child = v
 	return m, m.child.Init()
 }
 
@@ -879,10 +946,6 @@ func (m *rootModel) openAddGrant() (tea.Model, tea.Cmd) {
 }
 
 // --- batch 2 openers ---
-func (m *rootModel) openRevoke() (tea.Model, tea.Cmd) {
-	m.child = newRevokeView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
 func (m *rootModel) openTeamAdd() (tea.Model, tea.Cmd) {
 	m.child = newTeamAddView(m.adminClient, m.paths)
 	return m, m.child.Init()
@@ -907,34 +970,8 @@ func (m *rootModel) openUpdate() (tea.Model, tea.Cmd) {
 	m.child = newUpdateView(m.paths)
 	return m, m.child.Init()
 }
-func (m *rootModel) openTeamList() (tea.Model, tea.Cmd) {
-	m.child = newTeamListView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
-func (m *rootModel) openTeamRemove() (tea.Model, tea.Cmd) {
-	m.child = newTeamRemoveView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
 
 // --- batch 3 openers ---
-func (m *rootModel) openIntegrationList() (tea.Model, tea.Cmd) {
-	v := newIntegrationListView(m.adminClient, m.paths)
-	v.width, v.height = m.width, m.height
-	m.child = v
-	return m, m.child.Init()
-}
-func (m *rootModel) openIntegrationRemove() (tea.Model, tea.Cmd) {
-	m.child = newIntegrationRemoveView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
-func (m *rootModel) openGrantList() (tea.Model, tea.Cmd) {
-	m.child = newGrantListView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
-func (m *rootModel) openGrantRemove() (tea.Model, tea.Cmd) {
-	m.child = newGrantRemoveView(m.adminClient, m.paths)
-	return m, m.child.Init()
-}
 
 // --- batch 4 openers ---
 func (m *rootModel) openPull() (tea.Model, tea.Cmd) {
