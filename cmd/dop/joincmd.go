@@ -306,13 +306,20 @@ func runAdminJoinShared(paths *config.Paths, inv *admininvite.Invite, pin string
 		fmt.Fprintf(os.Stderr, "dop admin join: %v\n", err)
 		return 1
 	}
-	if _, err := admin.LoadAndUnwrap(paths, pass); err != nil {
+	keys, err := admin.LoadAndUnwrap(paths, pass)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "dop admin join: unwrap failed: %v\n", err)
 		fmt.Fprintln(os.Stderr, "  (make sure you're typing the SAME passphrase as on the inviting machine.)")
 		fmt.Fprintln(os.Stderr, "  the installed key file remains — retry `dop admin login`, or `dop admin reset` and re-run join.")
 		return 1
 	}
 	fmt.Fprintln(os.Stderr, "  ✓ unwrap OK — this machine is now the SAME admin as the inviting machine.")
+
+	// Leave a signed note so a session of this identity records the
+	// machine in the vault (this one has no session to save it yet).
+	if err := writeJoinedNote(paths, inv, keys); err != nil {
+		fmt.Fprintf(os.Stderr, "dop admin join: machine note: %v (non-fatal; mark it from the Team list later)\n", err)
+	}
 
 	// Clean up the blob + invite so M1's polling loop can exit.
 	if err := admininvite.Delete(paths, inv.InviteID); err != nil {
@@ -328,6 +335,18 @@ func runAdminJoinShared(paths *config.Paths, inv *admininvite.Invite, pin string
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "  ✓ done. `dop admin login` will accept the same passphrase you used on the inviting machine.")
 	return 0
+}
+
+// writeJoinedNote stores the shared-identity join note: this machine's
+// host, signed with the shared key (dop-c6l.5).
+func writeJoinedNote(paths *config.Paths, inv *admininvite.Invite, keys *admin.Keys) error {
+	host, _ := os.Hostname()
+	r := admininvite.Response{InviteID: inv.InviteID, Ed25519Pubkey: keys.AdminPubkey(),
+		AgeRecipient: keys.Age.Recipient().String(), Host: host, RespondedAt: time.Now().UTC().Truncate(time.Second)}
+	if err := r.Sign(keys.Ed25519); err != nil {
+		return err
+	}
+	return admininvite.WriteJoined(paths, admininvite.Joined{Name: inv.Name, Response: r})
 }
 
 var _ = errors.New // keep tidy

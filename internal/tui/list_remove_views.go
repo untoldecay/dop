@@ -29,22 +29,22 @@ import (
 // Grants (v.tab); Info carries the integration actions, the credential
 // actions open under the Credentials rows (integModeTokenAction).
 const (
-	integModeList               = 0
-	integModeDetail             = 1
-	integModeConfirm            = 2 // remove integration
-	integModeRun                = 3
-	integModeDone               = 4
-	integModeTokenAction        = 5
-	integModeTokenEditScope     = 6
-	integModeTokenRotate        = 7
-	integModeTokenRemoveConfirm = 8
-	integModeIntEdit            = 9
-	integModeIntReview          = 10
-	integModeTokenRename        = 11
-	integModeOwners             = 12 // v1.21 — who may act on a protected integration
-	integModeOwnersPass         = 13
-	integModeTokenEditNote      = 14 // v1.21 — free context for the agent
-	integModeMove               = 15 // `m`: pick the group an integration moves to
+	integModeList           = 0
+	integModeDetail         = 1
+	_                       = 2 // was the remove confirm: integrationRemoveView previews now
+	integModeRun            = 3
+	integModeDone           = 4
+	integModeTokenAction    = 5
+	integModeTokenEditScope = 6
+	integModeTokenRotate    = 7
+	_                       = 8 // was the credential remove confirm
+	integModeIntEdit        = 9
+	integModeIntReview      = 10
+	integModeTokenRename    = 11
+	integModeOwners         = 12 // v1.21 — who may act on a protected integration
+	integModeOwnersPass     = 13
+	integModeTokenEditNote  = 14 // v1.21 — free context for the agent
+	integModeMove           = 15 // `m`: pick the group an integration moves to
 )
 
 type integrationListView struct {
@@ -57,6 +57,7 @@ type integrationListView struct {
 	names   []string
 	items   map[string]vault.Integration
 	grants  map[string]vault.Grant // for referrer counts
+	caps    map[string]vault.Capability
 	done    bool
 
 	mode         int
@@ -77,6 +78,7 @@ type integrationListView struct {
 
 	tokenNames        []string
 	tokenCursor       int
+	ticked            map[string]bool // Credentials tab: space ticks, r removes the ticked ones
 	tokenActionCursor int
 	tokenEditBuf      strings.Builder // scope note edit OR rotation value
 	// tokenScopeMode true = preset picker, false = free-text input.
@@ -112,6 +114,14 @@ type integrationListView struct {
 	move      movePicker
 	keepGroup string
 	moveFlash string
+
+	// Integrations hub: the create row above the list, the hub's tabs.
+	head    hubHead
+	hubTabs func() []tab
+}
+
+func (v *integrationListView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) {
+	return v.head.takeOpen()
 }
 
 func newIntegrationListView(c *admin.Client, p *config.Paths) *integrationListView {
@@ -169,7 +179,7 @@ func (v *integrationListView) load() tea.Msg {
 		}
 		return integListLoadedMsg{err: err.Error()}
 	}
-	return integListLoadedMsg{items: vlt.Integrations, grants: vlt.EffectiveGrants(), admins: vlt.Admins}
+	return integListLoadedMsg{items: vlt.Integrations, grants: vlt.EffectiveGrants(), caps: vlt.Capabilities, admins: vlt.Admins}
 }
 
 func (v *integrationListView) selectedName() string {
@@ -219,7 +229,10 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if f, ok := m.(flasher); ok && f.Flash() != "" {
 				v.flash = f.Flash()
 			}
-			v.sub, v.keep = nil, v.selectedName()
+			v.sub, v.keep, v.ticked = nil, v.selectedName(), nil
+			if r, ok := m.(*integrationRemoveView); ok && r.removedIntegration() {
+				v.mode, v.keep = integModeList, ""
+			}
 			return v, v.load
 		}
 		v.sub = m
@@ -231,6 +244,7 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.loadErr = mm.err
 		v.items = mm.items
 		v.grants = mm.grants
+		v.caps = mm.caps
 		v.admins = mm.admins
 		v.names = v.names[:0]
 		for n := range mm.items {
@@ -260,8 +274,8 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if mm.err != "" {
 			// Errors stay on the screen that caused them, in plain words.
-			v.err = map[string]string{"remove": "Remove", "scope": "Scope note", "rotate": "Rotate",
-				"remove-cred": "Remove credential", "edit": "Save", "rename-cred": "Rename", "owners": "Owners"}[v.pending] + " failed: " + cliErr(mm.err)
+			v.err = map[string]string{"scope": "Scope note", "rotate": "Rotate",
+				"edit": "Save", "rename-cred": "Rename", "owners": "Owners"}[v.pending] + " failed: " + cliErr(mm.err)
 			v.mode = v.back
 			return v, nil
 		}
@@ -286,8 +300,6 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return v, nil
 			}
 			return v.updateDetail(mm)
-		case integModeConfirm:
-			return v.updateConfirm(mm)
 		case integModeDone:
 			if mm.String() != "enter" {
 				return v, nil // done screens leave on enter only
@@ -295,9 +307,6 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.mode = integModeDetail
 			if v.pending == "edit" {
 				v.tab = 0
-			}
-			if v.pending == "remove" {
-				v.mode = integModeList
 			}
 			v.pending = ""
 			return v, v.load
@@ -312,8 +321,6 @@ func (v *integrationListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return v.updateTokenEditNote(mm)
 		case integModeTokenRotate:
 			return v.updateTokenRotate(mm)
-		case integModeTokenRemoveConfirm:
-			return v.updateTokenRemoveConfirm(mm)
 		case integModeIntEdit, integModeIntReview:
 			if !v.ieForm.typing() && toggleHelp(&v.help, mm) {
 				return v, nil
@@ -347,6 +354,9 @@ func (v *integrationListView) startRun(pending string, back int, cmd tea.Cmd) (t
 
 func (v *integrationListView) updateList(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 	v.err = ""
+	if v.head.key(mm.String(), &v.cursor, len(v.rows)) {
+		return v, nil
+	}
 	switch mm.String() {
 	case "esc", "ctrl+c", "q":
 		v.done = true
@@ -357,7 +367,7 @@ func (v *integrationListView) updateList(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		if len(v.names) > 0 {
 			v.refreshTokens()
-			v.mode, v.tab, v.actionCursor, v.tokenCursor, v.grantCursor = integModeDetail, 0, 0, 0, 0
+			v.mode, v.tab, v.actionCursor, v.tokenCursor, v.grantCursor, v.ticked = integModeDetail, 0, 0, 0, 0, nil
 		}
 	case "e", "r":
 		if len(v.names) > 0 {
@@ -466,7 +476,21 @@ func (v *integrationListView) updateDetail(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 			g.mode, g.solo = grantModeDetail, true
 			v.sub = g
 		}
-	case "e", "r":
+	case " ":
+		if v.tab == 1 && len(v.tokenNames) > 0 {
+			if v.ticked == nil {
+				v.ticked = map[string]bool{}
+			}
+			tn := v.tokenNames[v.tokenCursor]
+			v.ticked[tn] = !v.ticked[tn]
+			stepCursor(&v.tokenCursor, len(v.tokenNames), 1)
+		}
+	case "r":
+		if v.tab == 1 && len(v.tokenNames) > 0 {
+			return v.openRemove(v.tickedTokens())
+		}
+		return v.runInfoAction(k)
+	case "e":
 		return v.runInfoAction(k)
 	case "n":
 		if v.tab == 1 && len(v.tokenNames) > 0 {
@@ -499,7 +523,34 @@ func (v *integrationListView) runInfoAction(k string) (tea.Model, tea.Cmd) {
 	if k == "o" {
 		return v.enterOwners()
 	}
-	v.mode = integModeConfirm
+	return v.openRemove(nil)
+}
+
+// tickedTokens is what r removes on the Credentials tab: the ticked
+// credentials, else the one under the cursor.
+func (v *integrationListView) tickedTokens() []string {
+	var out []string
+	for _, tn := range v.tokenNames {
+		if v.ticked[tn] {
+			out = append(out, tn)
+		}
+	}
+	if len(out) == 0 && v.selectedTokenName() != "" {
+		out = []string{v.selectedTokenName()}
+	}
+	return out
+}
+
+// openRemove previews removing tokens (nil: the whole integration) over
+// the integration; it reloads when the preview closes.
+func (v *integrationListView) openRemove(tokens []string) (tea.Model, tea.Cmd) {
+	name := v.selectedName()
+	if name == "" {
+		return v, nil
+	}
+	r := newIntegrationRemoveView(name, v.items[name], tokens, v.grants, v.caps)
+	r.Update(tea.WindowSizeMsg{Width: v.width, Height: v.height})
+	v.sub, v.help = r, false
 	return v, nil
 }
 
@@ -697,36 +748,6 @@ func (v *integrationListView) ieChanges() [][2]string {
 	return changes(rows, v.ieWas)
 }
 
-func (v *integrationListView) updateConfirm(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch mm.String() {
-	case "y", "Y", "enter":
-		return v.startRun("remove", v.from, v.doRemove())
-	case "n", "N", "esc":
-		v.mode = v.from
-	}
-	return v, nil
-}
-
-func (v *integrationListView) doRemove() tea.Cmd {
-	name := v.selectedName()
-	force := len(v.referrers(name)) > 0
-	return func() tea.Msg {
-		self, _ := os.Executable()
-		args := []string{"integration", "remove", "--name", name}
-		if force {
-			args = append(args, "--force")
-		}
-		cmd := exec.Command(self, args...)
-		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return integActionMsg{err: strings.TrimSpace(stderr.String())}
-		}
-		return integActionMsg{}
-	}
-}
-
 func (v *integrationListView) View() string {
 	if v.sub != nil {
 		return v.sub.View()
@@ -744,8 +765,6 @@ func (v *integrationListView) View() string {
 	switch v.mode {
 	case integModeDetail, integModeTokenAction:
 		return v.viewDetail(width, height)
-	case integModeConfirm:
-		return v.viewConfirm(width, height)
 	case integModeRun:
 		return v.viewRun(width, height)
 	case integModeDone:
@@ -756,8 +775,6 @@ func (v *integrationListView) View() string {
 		return v.viewTokenEditNote(width, height)
 	case integModeTokenRotate:
 		return v.viewTokenRotate(width, height)
-	case integModeTokenRemoveConfirm:
-		return v.viewTokenRemoveConfirm(width, height)
 	case integModeIntEdit, integModeIntReview:
 		return v.viewIntEdit(width, height)
 	case integModeTokenRename:
@@ -771,27 +788,38 @@ func (v *integrationListView) View() string {
 	km := integListKeys
 	st := status{err: v.err, flash: v.flash}
 	var body []string
+	cursor := v.head.listCursor(v.cursor)
 	if len(v.names) == 0 {
-		body = []string{bodySt.Render("  No integrations yet. Add one from the menu: Add › Integration.")}
-		km.short = km.short[1:] // nothing to open
+		body = []string{bodySt.Render("  No integrations yet.")}
+		if len(v.head.rows) == 0 {
+			km.short = km.short[1:] // nothing to open
+		}
 	} else {
-		rows := frameRows(height)
+		rows := frameRows(height) - v.head.height()
 		if v.help {
 			rows -= len(km.helpLines(width)) + 1
 		}
 		if v.groupBy == groupByName {
-			body = nameListBody(&v.list, "description", v.cursor, width, rows)
+			body = nameListBody(&v.list, "description", cursor, width, rows)
 		} else {
-			body = groupedBody(v.rows, v.groupBy, v.cursor, "description", func(n string) string { return v.items[n].Description }, width, rows)
+			body = groupedBody(v.rows, v.groupBy, cursor, "description", func(n string) string { return v.items[n].Description }, width, rows)
 		}
-		st.setHint(v.rowHint(v.selectedName()))
+		if cursor >= 0 {
+			st.setHint(v.rowHint(v.selectedName()))
+		}
 	}
+	body = append(v.head.lines(&st), body...)
 	body = km.overlay(body, width, frameRows(height), v.help)
 	ctx := fmt.Sprintf("%d total", len(v.names))
 	if v.groupBy != groupByName {
 		ctx += " · by " + v.groupBy.label()
 	}
-	return frame(width, height, "Integrations", nil, ctx, body, st.String(), km.footerLine(width, v.help))
+	var tabs []tab
+	if v.hubTabs != nil {
+		tabs = v.hubTabs()
+		km.short = append(km.short[:len(km.short)-1:len(km.short)-1], hint("tab", "grants"), keyBack)
+	}
+	return frame(width, height, "Integrations", tabs, ctx, body, st.String(), km.footerLine(width, v.help))
 }
 
 // rowHint is the status line for an integration row: full name when
@@ -812,7 +840,7 @@ func (v *integrationListView) rowHint(name string) string {
 var integListKeys = keyMap{
 	short: []key.Binding{keyOpen, keyBack},
 	full: [][]key.Binding{
-		{keyMove, hint("enter", "open integration"), hint("e", "edit"), hint("r", "remove")},
+		{keyMove, hint("enter", "open integration"), hint("e", "edit"), hint("r", "remove"), hint("tab", "grants tab")},
 		{hint("g", "group by name / project / tag"), hint("m", "move to another group"), keyBack, keyQuit},
 	},
 }
@@ -821,7 +849,7 @@ var integListKeys = keyMap{
 var integDetailKeys = keyMap{
 	full: [][]key.Binding{
 		{keyMove, hint("enter", "run / open"), hint("tab", "next tab"), hint("shift+tab", "previous tab")},
-		{hint("e", "edit"), hint("r", "remove"), hint("a", "add credential / grant"), hint("n", "rename credential"), keyBack, keyQuit},
+		{hint("e", "edit"), hint("r", "remove (Credentials: the ticked ones)"), hint("space", "tick a credential"), hint("a", "add credential / grant"), hint("n", "rename credential"), keyBack, keyQuit},
 	},
 	notes: []string{
 		"Projects and tags group integrations and grants; they are not permissions.",
@@ -893,29 +921,34 @@ func (v *integrationListView) viewDetail(width, height int) string {
 		body = append(append(v.infoBody(name, it, width), ""), actionRows(integInfoActions, v.actionCursor, &st)...)
 		km.short = []key.Binding{hint("enter", "run"), hint("tab", "credentials"), keyBack}
 	case 1:
-		km.short = []key.Binding{hint("enter", "open"), hint("a", "add"), hint("tab", "grants"), keyBack}
+		km.short = []key.Binding{hint("enter", "open"), hint("space", "tick"), hint("r", "remove"), hint("a", "add"), hint("tab", "grants"), keyBack}
 		if len(v.tokenNames) == 0 {
 			body = []string{bodySt.Render("  No credentials yet. Press a to add one.")}
-			km.short = km.short[1:]
+			km.short = []key.Binding{hint("a", "add"), hint("tab", "grants"), keyBack}
 			break
 		}
 		acting := v.mode == integModeTokenAction
-		body = []string{"  " + mutedSt.Render(padTrunc("name", 24)+"  "+padTrunc("value", 14)+"  scope note · note")}
+		body = []string{"    " + mutedSt.Render(padTrunc("name", 24)+"  "+padTrunc("value", 14)+"  scope note · note")}
+		nTicked := 0
 		for i, tn := range v.tokenNames {
 			t := it.Tokens[tn]
+			mark := mutedSt.Render("○ ")
+			if v.ticked[tn] {
+				mark, nTicked = okSt.Render("● "), nTicked+1
+			}
 			cells, note := padTrunc(tn, 24)+"  "+padTrunc(maskLen(t.Value), 14), "  "+t.ScopeNote
 			if t.Note != "" {
 				note += " · " + t.Note
 			}
 			switch {
 			case i == v.tokenCursor && !acting:
-				body = append(body, focusSt.Render("› "+cells+note))
+				body = append(body, focusSt.Render("› ")+mark+focusSt.Render(cells+note))
 			case i == v.tokenCursor:
-				body = append(body, "  "+bodySt.Render(cells+note))
+				body = append(body, "  "+mark+bodySt.Render(cells+note))
 			case acting:
-				body = append(body, "  "+mutedSt.Render(cells+note))
+				body = append(body, "  "+mark+mutedSt.Render(cells+note))
 			default:
-				body = append(body, "  "+bodySt.Render(cells)+mutedSt.Render(note))
+				body = append(body, "  "+mark+bodySt.Render(cells)+mutedSt.Render(note))
 			}
 		}
 		tn := v.tokenNames[v.tokenCursor]
@@ -925,6 +958,9 @@ func (v *integrationListView) viewDetail(width, height int) string {
 		}
 		if it.Protected {
 			hintParts = append(hintParts, "protected")
+		}
+		if nTicked > 0 {
+			hintParts = append(hintParts, fmt.Sprintf("%d of %d ticked · r removes them", nTicked, len(v.tokenNames)))
 		}
 		st.setHint(strings.Join(hintParts, " · "))
 		if isPlaceholderTokenValue(it.Tokens[tn].Value) && st.err == "" {
@@ -961,26 +997,12 @@ func (v *integrationListView) viewDetail(width, height int) string {
 	return frame(width, height, title, tabs, ctx, body, st.String(), km.footerLine(width, v.help))
 }
 
-func (v *integrationListView) viewConfirm(width, height int) string {
-	name := v.selectedName()
-	it := v.items[name]
-	body := strings.Split(kv([2]string{"kind", vault.IntegrationKindOf(it)},
-		[2]string{"credentials", fmt.Sprint(len(it.Tokens))}), "\n")
-	if refs := v.referrers(name); len(refs) > 0 {
-		body = append(append(body, mutedSt.Render("  Removed with it")), upTo5(refs)...)
-	}
-	return frame(width, height, "Remove "+name+"?", nil, "", body, "", confirmFoot("remove"))
-}
-
 // viewRun is the in-flight screen: one present-tense title, no footer
 // (the subprocess can't be cancelled).
 func (v *integrationListView) viewRun(width, height int) string {
 	what := v.selectedTokenName()
-	verb := map[string]string{"remove": "Removing %s…", "scope": "Saving the scope note of %s…", "owners": "Saving the owners of %s…", "note": "Saving the note of %s…",
-		"rotate": "Rotating %s…", "remove-cred": "Removing %s…"}[v.pending]
-	if v.pending == "remove" {
-		what = v.selectedName()
-	}
+	verb := map[string]string{"scope": "Saving the scope note of %s…", "owners": "Saving the owners of %s…", "note": "Saving the note of %s…",
+		"rotate": "Rotating %s…"}[v.pending]
 	title := fmt.Sprintf(verb, what)
 	switch v.pending {
 	case "edit":
@@ -995,14 +1017,14 @@ func (v *integrationListView) viewRun(width, height int) string {
 
 // viewDone is the ✓ outcome of an integration action; any key returns.
 func (v *integrationListView) viewDone(width, height int) string {
-	title := map[string]string{"remove": "✓ Integration removed", "scope": "✓ Scope note saved", "owners": "✓ Owners saved",
-		"rotate": "✓ Credential rotated", "remove-cred": "✓ Credential removed", "edit": "✓ Integration saved",
+	title := map[string]string{"scope": "✓ Scope note saved", "owners": "✓ Owners saved",
+		"rotate": "✓ Credential rotated", "edit": "✓ Integration saved",
 		"rename-cred": "✓ Credential renamed"}[v.pending]
 	rows := [][2]string{{"integration", v.keep}}
 	switch v.pending {
 	case "scope":
 		rows = append(rows, [2]string{"credential", v.selectedTokenName()}, [2]string{"scope note", v.tokenEditBuf.String()})
-	case "rotate", "remove-cred":
+	case "rotate":
 		rows = append(rows, [2]string{"credential", v.selectedTokenName()})
 	case "rename-cred":
 		rows = append(rows, [2]string{"credential", strings.TrimSpace(v.renameIn.Value())}, [2]string{"was", v.selectedTokenName()})
@@ -1043,358 +1065,6 @@ func isPlaceholderTokenValue(s string) bool {
 		}
 	}
 	return false
-}
-
-// ---------- Integration remove ----------
-
-type integrationRemoveView struct {
-	wiz
-	client *admin.Client
-	paths  *config.Paths
-
-	// v1.13.0-rc8 — flow now goes:
-	//   0 pick service
-	//   1 multi-select tokens within the service
-	//   2 confirm (shows cascade preview: grants dropped + bearers affected)
-	//   3 running
-	//   4 done
-	step      int
-	loaded    bool
-	err       string
-	names     []string
-	items     map[string]vault.Integration
-	grants    map[string]vault.Grant
-	caps      map[string]vault.Capability
-	cursor    int
-	referrers []string // grants referencing the picked service (legacy; still used by preview)
-	// Multi-select token state (step 1).
-	tokenNames    []string
-	tokenCursor   int
-	tokenSelected map[string]bool
-	// Cascade preview (step 2 label).
-	previewGrants []string
-	previewReseal []string // subjects
-	previewStale  []string // subjects
-	previewEmpty  []string // subjects
-	flash         string
-	done          bool
-}
-
-func newIntegrationRemoveView(c *admin.Client, p *config.Paths) *integrationRemoveView {
-	return &integrationRemoveView{client: c, paths: p, tokenSelected: map[string]bool{}}
-}
-func (v *integrationRemoveView) Init() tea.Cmd { return v.load }
-func (v *integrationRemoveView) Done() bool    { return v.done }
-func (v *integrationRemoveView) Flash() string { return v.flash }
-
-type integrationRemoveResultMsg struct{ err string }
-
-func (v *integrationRemoveView) load() tea.Msg {
-	vlt, _, err := loadVaultForListing(v.client, v.paths)
-	if err != nil {
-		if errors.Is(err, vault.ErrNotAttached) {
-			return integListLoadedMsg{err: renderNoVault("integrations")}
-		}
-		if errors.Is(err, vault.ErrSessionEnded) {
-			return integListLoadedMsg{err: renderSessionEnded()}
-		}
-		return integListLoadedMsg{err: err.Error()}
-	}
-	// v1.13.0-rc8 — we need grants + capabilities for the cascade preview.
-	return integListLoadedMsg{items: vlt.Integrations, grants: vlt.EffectiveGrants(), caps: vlt.Capabilities}
-}
-
-// prepareTokenPicker populates tokenNames + resets selection for the
-// multi-select step when the user picks a service.
-func (v *integrationRemoveView) prepareTokenPicker() {
-	if len(v.names) == 0 {
-		return
-	}
-	target := v.names[v.cursor]
-	integ := v.items[target]
-	v.tokenNames = v.tokenNames[:0]
-	for tn := range integ.Tokens {
-		v.tokenNames = append(v.tokenNames, tn)
-	}
-	sort.Strings(v.tokenNames)
-	v.tokenCursor = 0
-	v.tokenSelected = map[string]bool{}
-}
-
-// computePreview builds the cascade preview strings based on the
-// currently selected tokens and the loaded vault state.
-func (v *integrationRemoveView) computePreview() {
-	v.previewGrants = v.previewGrants[:0]
-	v.previewReseal = v.previewReseal[:0]
-	v.previewStale = v.previewStale[:0]
-	v.previewEmpty = v.previewEmpty[:0]
-	target := v.names[v.cursor]
-	// Grants that will be dropped.
-	grantSet := map[string]bool{}
-	for gid, g := range v.grants {
-		if g.Integration != target {
-			// Allow the normalized form too.
-			if vault.NormalizeIntegrationName(g.Integration) != vault.NormalizeIntegrationName(target) {
-				continue
-			}
-		}
-		if v.tokenSelected[g.Token] {
-			v.previewGrants = append(v.previewGrants, gid)
-			grantSet[gid] = true
-		}
-	}
-	sort.Strings(v.previewGrants)
-	// Bearers affected.
-	for _, c := range v.caps {
-		if c.Status != "active" {
-			continue
-		}
-		remaining := 0
-		touched := false
-		for _, gid := range c.Grants {
-			if grantSet[gid] {
-				touched = true
-			} else {
-				remaining++
-			}
-		}
-		if !touched {
-			continue
-		}
-		if remaining == 0 {
-			v.previewEmpty = append(v.previewEmpty, c.Subject)
-			continue
-		}
-		keyType := "ed25519"
-		if c.Binding != nil && c.Binding.KeyType != "" {
-			keyType = c.Binding.KeyType
-		}
-		if keyType == "p256" {
-			v.previewReseal = append(v.previewReseal, c.Subject)
-		} else {
-			v.previewStale = append(v.previewStale, c.Subject)
-		}
-	}
-	sort.Strings(v.previewReseal)
-	sort.Strings(v.previewStale)
-	sort.Strings(v.previewEmpty)
-}
-
-func (v *integrationRemoveView) selectedTokenCount() int {
-	n := 0
-	for _, picked := range v.tokenSelected {
-		if picked {
-			n++
-		}
-	}
-	return n
-}
-
-func (v *integrationRemoveView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if ok, cmd := v.wizMsg(msg, false); ok {
-		return v, cmd
-	}
-	switch mm := msg.(type) {
-	case integListLoadedMsg:
-		v.loaded = true
-		v.err = mm.err
-		v.items = mm.items
-		v.grants = mm.grants
-		v.caps = mm.caps
-		for n := range mm.items {
-			v.names = append(v.names, n)
-		}
-		sort.Strings(v.names)
-	case integrationRemoveResultMsg:
-		if mm.err != "" {
-			v.err = "Remove failed: " + firstLine(mm.err)
-			v.step = 2
-			return v, nil
-		}
-		v.flash = "Credentials removed"
-		v.step = 4
-	case tea.KeyMsg:
-		switch mm.String() {
-		case "esc", "ctrl+c":
-			if v.step == 4 || mm.String() == "ctrl+c" {
-				v.done = true
-				return v, nil
-			}
-			if v.step == 3 {
-				return v, nil
-			}
-			if v.step == 0 {
-				v.done = true
-				return v, nil
-			}
-			// v1.13.0-rc8 — nested esc: step back one level.
-			v.step--
-			v.err = ""
-			return v, nil
-		}
-		if v.step == 4 {
-			v.done = true
-			return v, nil
-		}
-		if !v.loaded || v.step == 3 {
-			return v, nil
-		}
-		if v.step == 1 && mm.String() != "enter" {
-			v.err = ""
-		}
-		switch v.step {
-		case 0:
-			switch mm.String() {
-			case "up", "k":
-				stepCursor(&v.cursor, len(v.names), -1)
-			case "down", "j":
-				stepCursor(&v.cursor, len(v.names), 1)
-			case "enter":
-				if len(v.names) == 0 {
-					return v, nil
-				}
-				v.prepareTokenPicker()
-				v.step = 1
-			}
-		case 1:
-			// Multi-select tokens: space toggles, a/n bulk, enter advances.
-			switch mm.String() {
-			case "up", "k":
-				stepCursor(&v.tokenCursor, len(v.tokenNames), -1)
-			case "down", "j":
-				stepCursor(&v.tokenCursor, len(v.tokenNames), 1)
-			case " ":
-				if v.tokenCursor >= 0 && v.tokenCursor < len(v.tokenNames) {
-					tn := v.tokenNames[v.tokenCursor]
-					v.tokenSelected[tn] = !v.tokenSelected[tn]
-				}
-			case "a":
-				for _, tn := range v.tokenNames {
-					v.tokenSelected[tn] = true
-				}
-			case "n":
-				for tn := range v.tokenSelected {
-					delete(v.tokenSelected, tn)
-				}
-			case "enter":
-				if v.selectedTokenCount() == 0 {
-					v.err = "Select at least one credential with space"
-					return v, nil
-				}
-				v.err = ""
-				v.computePreview()
-				v.step = 2
-			}
-		case 2:
-			// Confirm cascade preview.
-			switch mm.String() {
-			case "y", "Y", "enter":
-				if cmd := v.locked(mm, &v.err); cmd != nil {
-					return v, cmd
-				}
-				v.step, v.err = 3, ""
-				return v, tea.Batch(v.spinStart(), v.doRemove())
-			case "n", "N":
-				v.step = 1
-			}
-		}
-	}
-	return v, nil
-}
-
-func (v *integrationRemoveView) doRemove() tea.Cmd {
-	name := v.names[v.cursor]
-	picked := []string{}
-	for _, tn := range v.tokenNames {
-		if v.tokenSelected[tn] {
-			picked = append(picked, tn)
-		}
-	}
-	return func() tea.Msg {
-		self, _ := os.Executable()
-		args := []string{"integration", "remove-token", "--name", name}
-		for _, tn := range picked {
-			args = append(args, "--token", tn)
-		}
-		cmd := exec.Command(self, args...)
-		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return integrationRemoveResultMsg{err: strings.TrimSpace(stderr.String())}
-		}
-		return integrationRemoveResultMsg{}
-	}
-}
-
-func (v *integrationRemoveView) View() string {
-	const title = "Remove credentials"
-	switch {
-	case !v.loaded:
-		return v.notice(title, "  loading…")
-	case v.err != "" && len(v.names) == 0:
-		return v.notice(title, v.err)
-	case len(v.names) == 0:
-		return v.notice(title, mutedSt.Render("  No integrations yet. Add one from the menu: Add › Integration."))
-	}
-	target := v.names[v.cursor]
-	integ := v.items[target]
-	switch v.step {
-	case 0:
-		var opts [][2]string
-		for _, n := range v.names {
-			opts = append(opts, [2]string{ansi.Truncate(n, 40, "…"), v.items[n].Description})
-		}
-		return v.pick(title, plural(len(v.names), "service"), opts, v.cursor,
-			strings.Join([]string{target, vault.IntegrationKindOf(integ), plural(len(integ.Tokens), "credential")}, " · "), "", pickKeys("next"))
-	case 1:
-		body := []string{mutedSt.Render("  Credentials of " + ansi.Truncate(target, 50, "…"))}
-		for i, tn := range v.tokenNames {
-			mark, name := mutedSt.Render("○"), bodySt.Render(padTrunc(tn, 28))
-			if v.tokenSelected[tn] {
-				mark = okSt.Render("●")
-			}
-			scope := mutedSt.Render("  " + integ.Tokens[tn].ScopeNote)
-			if i == v.tokenCursor {
-				body = append(body, focusSt.Render("› ")+mark+" "+focusSt.Render(padTrunc(tn, 28))+scope)
-			} else {
-				body = append(body, "  "+mark+" "+name+scope)
-			}
-		}
-		st := status{err: v.err}
-		st.setHint(fmt.Sprintf("%d of %d selected · space toggles", v.selectedTokenCount(), len(v.tokenNames)))
-		km := keyMap{short: []key.Binding{hint("enter", "next"), keyBack},
-			full: [][]key.Binding{{keySpace, hint("enter", "next"), keyBack}, {keyMove, hint("a", "all"), hint("n", "none")}}}
-		body = km.overlay(body, v.width, frameRows(v.height), v.help)
-		return frame(v.width, v.height, title, nil, ansi.Truncate(target, 30, "…"), body, st.String(), km.footerLine(v.width, v.help))
-	case 2:
-		picked := []string{}
-		for _, tn := range v.tokenNames {
-			if v.tokenSelected[tn] {
-				picked = append(picked, tn)
-			}
-		}
-		var body []string
-		section := func(st lipgloss.Style, glyph, head string, names []string) {
-			if len(names) > 0 {
-				body = append(append(append(body, st.Render(glyph+" "+head)), upTo5(names)...), "")
-			}
-		}
-		section(dangerSt, "!", plural(len(v.previewGrants), "grant")+" will be removed", v.previewGrants)
-		section(okSt, "✓", plural(len(v.previewReseal), "bearer")+" will be resealed (env updated live)", v.previewReseal)
-		section(dangerSt, "!", plural(len(v.previewStale), "bearer")+" will keep a stale env (bundle cannot be rewritten)", v.previewStale)
-		section(dangerSt, "!", plural(len(v.previewEmpty), "bearer")+" will have no grants left and be revoked", v.previewEmpty)
-		if len(picked) == len(integ.Tokens) {
-			body = append(body, dangerSt.Render("! The integration is removed too: all its credentials are selected."))
-		}
-		if len(body) == 0 {
-			body = []string{mutedSt.Render("  Nothing else changes.")}
-		}
-		return v.confirmScreen("Remove "+plural(len(picked), "credential")+" from "+ansi.Truncate(target, 36, "…")+"?", body, "remove", v.err)
-	case 3:
-		return v.running(title, "Removing credentials from "+target)
-	}
-	return v.doneScreen("Credentials removed", [][2]string{{"integration", target}}, "The vault is synced with the team.", "")
 }
 
 // ---------- Credentials (Credentials tab of the integration detail) ----------
@@ -1448,7 +1118,8 @@ func (v *integrationListView) runTokenAction(a listAction) (tea.Model, tea.Cmd) 
 		v.tokenEditBuf.Reset()
 		v.mode = integModeTokenRotate
 	case "x":
-		v.mode = integModeTokenRemoveConfirm
+		v.mode = integModeDetail
+		return v.openRemove([]string{tokenName})
 	case "n":
 		v.renameIn, v.renamePass, v.renameAt = newFormInput(false), newFormInput(true), 0
 		v.renameIn.SetValue(tokenName)
@@ -1594,16 +1265,6 @@ func (v *integrationListView) updateTokenRotate(mm tea.KeyMsg) (tea.Model, tea.C
 	return v, nil
 }
 
-func (v *integrationListView) updateTokenRemoveConfirm(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch mm.String() {
-	case "y", "Y", "enter":
-		return v.startRun("remove-cred", integModeTokenAction, v.doTokenRemove())
-	case "n", "N", "esc":
-		v.mode = integModeTokenAction
-	}
-	return v, nil
-}
-
 func (v *integrationListView) doTokenSetScope() tea.Cmd {
 	integ := v.selectedName()
 	tok := v.selectedTokenName()
@@ -1685,24 +1346,6 @@ func (v *integrationListView) doTokenRotate() tea.Cmd {
 			"--value-stdin")
 		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
 		cmd.Stdin = strings.NewReader(newValue + "\n")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return integActionMsg{err: strings.TrimSpace(stderr.String())}
-		}
-		return integActionMsg{}
-	}
-}
-
-func (v *integrationListView) doTokenRemove() tea.Cmd {
-	integ := v.selectedName()
-	tok := v.selectedTokenName()
-	return func() tea.Msg {
-		self, _ := os.Executable()
-		cmd := exec.Command(self, "integration", "remove-token",
-			"--name", integ,
-			"--token", tok)
-		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
@@ -1820,23 +1463,6 @@ func (v *integrationListView) viewTokenRotate(width, height int) string {
 	return frame(width, height, "Rotate "+v.selectedTokenName(), nil, v.selectedName(), body, status{err: v.err}.String(), foot)
 }
 
-func (v *integrationListView) viewTokenRemoveConfirm(width, height int) string {
-	name, tn := v.selectedName(), v.selectedTokenName()
-	body := strings.Split(kv([2]string{"integration", name},
-		[2]string{"scope note", v.items[name].Tokens[tn].ScopeNote}, [2]string{"note", v.items[name].Tokens[tn].Note}), "\n")
-	var refs []string
-	for _, gid := range v.referrers(name) {
-		if v.grants[gid].Token == tn {
-			refs = append(refs, gid)
-		}
-	}
-	if len(refs) > 0 {
-		body = append(append(body, mutedSt.Render("  Removed with it")), upTo5(refs)...)
-		body = append(body, "", mutedSt.Render("  Bearers holding these grants are resealed where possible."))
-	}
-	return frame(width, height, "Remove credential "+tn+"?", nil, "", body, status{err: v.err}.String(), confirmFoot("remove"))
-}
-
 // viewIntEdit is the integration edit form: dense rows, tabs Normal /
 // Advanced on the title row, the review after it.
 func (v *integrationListView) viewIntEdit(width, height int) string {
@@ -1916,6 +1542,14 @@ type grantListView struct {
 	groupBy groupBy
 	rows    []groupRow
 	move    movePicker
+
+	// Integrations hub (Grants tab): the create row, the hub's tabs.
+	head    hubHead
+	hubTabs func() []tab
+}
+
+func (v *grantListView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) {
+	return v.head.takeOpen()
 }
 
 func newGrantListView(c *admin.Client, p *config.Paths) *grantListView {
@@ -2102,6 +1736,9 @@ func (v *grantListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (v *grantListView) updateList(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 	v.err = ""
+	if v.head.key(mm.String(), &v.cursor, len(v.rows)) {
+		return v, nil
+	}
 	switch k := mm.String(); k {
 	case "esc", "ctrl+c", "q":
 		v.done = true
@@ -2478,27 +2115,38 @@ func (v *grantListView) View() string {
 	km := grantListKeys
 	st := status{err: v.err, flash: v.flash}
 	var body []string
+	cursor := v.head.listCursor(v.cursor)
 	if len(v.ids) == 0 {
-		body = []string{bodySt.Render("  No grants yet. Add one from the menu: Add › Grant.")}
-		km.short = km.short[1:]
+		body = []string{bodySt.Render("  No grants yet.")}
+		if len(v.head.rows) == 0 {
+			km.short = km.short[1:]
+		}
 	} else {
-		rows := frameRows(height)
+		rows := frameRows(height) - v.head.height()
 		if v.help {
 			rows -= len(km.helpLines(width)) + 1
 		}
 		if v.groupBy == groupByName {
-			body = nameListBody(&v.list, "integration", v.cursor, width, rows)
+			body = nameListBody(&v.list, "integration", cursor, width, rows)
 		} else {
-			body = groupedBody(v.rows, v.groupBy, v.cursor, "integration", func(id string) string { return v.items[id].Integration }, width, rows)
+			body = groupedBody(v.rows, v.groupBy, cursor, "integration", func(id string) string { return v.items[id].Integration }, width, rows)
 		}
-		st.setHint(grantHint(id, g))
+		if cursor >= 0 {
+			st.setHint(grantHint(id, g))
+		}
 	}
+	body = append(v.head.lines(&st), body...)
 	ctx := fmt.Sprintf("%d total", len(v.ids))
 	if v.groupBy != groupByName {
 		ctx += " · by " + v.groupBy.label()
 	}
 	body = km.overlay(body, width, frameRows(height), v.help)
-	return frame(width, height, "Grants", nil, ctx, body, st.String(), km.footerLine(width, v.help))
+	title, tabs := "Grants", []tab(nil)
+	if v.hubTabs != nil {
+		title, tabs = "Integrations", v.hubTabs()
+		km.short = append(km.short[:len(km.short)-1:len(km.short)-1], hint("tab", "services"), keyBack)
+	}
+	return frame(width, height, title, tabs, ctx, body, st.String(), km.footerLine(width, v.help))
 }
 
 // viewDetail is the grant detail with its actions merged in.
@@ -2560,155 +2208,4 @@ func (v *grantListView) viewEdit(width, height int) string {
 	km := f.formKeys(rows, "Review")
 	body := km.overlay(f.view(rows, width, "Review"), width, frameRows(height), v.help)
 	return frame(width, height, title, nil, "", body, status{err: v.err, hint: hintTxt}.String(), km.footerLine(width, v.help))
-}
-
-// ---------- Grant remove ----------
-
-type grantRemoveView struct {
-	wiz
-	client *admin.Client
-	paths  *config.Paths
-
-	step   int // 0 = pick, 1 = confirm, 2 = running, 3 = done
-	loaded bool
-	err    string
-	ids    []string
-	grants map[string]vault.Grant
-	cursor int
-	flash  string
-	done   bool
-}
-
-func newGrantRemoveView(c *admin.Client, p *config.Paths) *grantRemoveView {
-	return &grantRemoveView{client: c, paths: p}
-}
-func (v *grantRemoveView) Init() tea.Cmd { return v.load }
-func (v *grantRemoveView) Done() bool    { return v.done }
-func (v *grantRemoveView) Flash() string { return v.flash }
-
-type grantRemoveResultMsg struct{ err string }
-
-func (v *grantRemoveView) load() tea.Msg {
-	vlt, _, err := loadVaultForListing(v.client, v.paths)
-	if err != nil {
-		if errors.Is(err, vault.ErrNotAttached) {
-			return grantListLoadedMsg{err: renderNoVault("grants")}
-		}
-		if errors.Is(err, vault.ErrSessionEnded) {
-			return grantListLoadedMsg{err: renderSessionEnded()}
-		}
-		return grantListLoadedMsg{err: err.Error()}
-	}
-	return grantListLoadedMsg{items: vlt.EffectiveGrants()}
-}
-func (v *grantRemoveView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if ok, cmd := v.wizMsg(msg, false); ok {
-		return v, cmd
-	}
-	switch mm := msg.(type) {
-	case grantListLoadedMsg:
-		v.loaded = true
-		v.err = mm.err
-		v.grants = mm.items
-		for id := range mm.items {
-			v.ids = append(v.ids, id)
-		}
-		sort.Strings(v.ids)
-	case grantRemoveResultMsg:
-		if mm.err != "" {
-			v.err = "Remove failed: " + firstLine(mm.err)
-			v.step = 1
-			return v, nil
-		}
-		v.flash = "Grant removed"
-		v.step = 3
-	case tea.KeyMsg:
-		k := mm.String()
-		switch {
-		case k == "ctrl+c", v.step == 3:
-			v.done = true
-			return v, nil
-		case !v.loaded, v.step == 2:
-			return v, nil
-		case k == "esc" && v.step == 1:
-			v.step, v.err = 0, ""
-			return v, nil
-		case k == "esc":
-			v.done = true
-			return v, nil
-		}
-		switch v.step {
-		case 0:
-			switch k {
-			case "up", "k":
-				stepCursor(&v.cursor, len(v.ids), -1)
-			case "down", "j":
-				stepCursor(&v.cursor, len(v.ids), 1)
-			case "enter":
-				if len(v.ids) > 0 {
-					v.step = 1
-				}
-			}
-		case 1:
-			switch k {
-			case "y", "Y", "enter":
-				if cmd := v.locked(mm, &v.err); cmd != nil {
-					return v, cmd
-				}
-				v.step = 2
-				return v, tea.Batch(v.spinStart(), v.doRemove())
-			case "n", "N":
-				v.step = 0
-			}
-		}
-	}
-	return v, nil
-}
-
-func (v *grantRemoveView) doRemove() tea.Cmd {
-	id := v.ids[v.cursor]
-	return func() tea.Msg {
-		self, _ := os.Executable()
-		cmd := exec.Command(self, "grant", "remove", "--id", id)
-		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return grantRemoveResultMsg{err: strings.TrimSpace(stderr.String())}
-		}
-		return grantRemoveResultMsg{}
-	}
-}
-
-func (v *grantRemoveView) View() string {
-	const title = "Remove grant"
-	switch {
-	case !v.loaded:
-		return v.notice(title, "  loading…")
-	case v.err != "" && len(v.ids) == 0:
-		return v.notice(title, v.err)
-	case len(v.ids) == 0:
-		return v.notice(title, mutedSt.Render("  No grants yet. Add one from the menu: Add › Grant."))
-	}
-	id := v.ids[v.cursor]
-	g := v.grants[id]
-	switch v.step {
-	case 0:
-		var opts [][2]string
-		for _, id := range v.ids {
-			opts = append(opts, [2]string{ansi.Truncate(id, 40, "…"), v.grants[id].Integration})
-		}
-		hintTxt := ""
-		if lipgloss.Width(id) > 40 {
-			hintTxt = id
-		}
-		return v.pick(title, fmt.Sprintf("%d total", len(v.ids)), opts, v.cursor, hintTxt, "", pickKeys("remove"))
-	case 1:
-		body := strings.Split(strings.TrimRight(kv([2]string{"grant", midTrunc(id, 60)},
-			[2]string{"integration", g.Integration}, [2]string{"credential", g.Token}), "\n"), "\n")
-		return v.confirmScreen("Remove this grant?", body, "remove", v.err)
-	case 2:
-		return v.running(title, "Removing "+midTrunc(id, 50))
-	}
-	return v.doneScreen("Grant removed", [][2]string{{"grant", midTrunc(id, 60)}}, "The vault is synced with the team.", "")
 }

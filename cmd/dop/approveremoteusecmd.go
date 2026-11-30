@@ -22,7 +22,7 @@ import (
 
 const defaultLeaseCap = time.Hour
 
-func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, reject, pfromStdin bool) int {
+func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, leaseSet, reject, pfromStdin bool, deviceFile string) int {
 	fail := func(err error) int { fmt.Fprintf(os.Stderr, "dop approve-remote --use: %v\n", err); return 1 }
 	reqs, err := remoteuse.ListRequests(paths)
 	if err != nil {
@@ -65,7 +65,7 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, r
 	if err != nil {
 		return fail(err)
 	}
-	if !approval.Configured(paths) {
+	if deviceFile == "" && !approval.Configured(paths) {
 		return fail(fmt.Errorf("no approval passphrase set — run `dop admin set-approval`"))
 	}
 	v, vaultPath, err := loadVaultViaDaemon(client, paths)
@@ -82,6 +82,28 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, r
 	// Protected grants: the approver must own them, as for local use.
 	if err := checkCapabilityProtection(client, crec); err != nil {
 		return fail(err)
+	}
+	// A phone's signed answer stands in for the passphrase (pairing it
+	// took the passphrase). Re-verified here against the vault — never
+	// taken on the watcher's word. The lease is the phone's choice.
+	via := map[string]string{}
+	if deviceFile != "" {
+		d, err := verifyDeviceDecision(v, deviceFile, "lease:"+match.RequestID, approvalcard.LeaseDurations, match.RequestedAt, match.ExpiresAt)
+		if err != nil {
+			audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteRejected, Subject: match.Subject,
+				Extra: map[string]string{"request": match.RequestID[:8], "reason": "bad_device_decision", "device_id": d.DeviceID}})
+			return fail(err)
+		}
+		chosen, err := time.ParseDuration(d.Choice)
+		if err != nil {
+			return fail(fmt.Errorf("device decision: lease %q: %w", d.Choice, err))
+		}
+		if leaseSet && chosen != lease {
+			return fail(fmt.Errorf("--lease %s differs from the phone's choice %s", lease, d.Choice))
+		}
+		lease = chosen
+		via = map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method}
+		fmt.Fprintf(os.Stderr, "approved on phone %s (%s) for %s\n", v.Phones[d.DeviceID].Name, d.DeviceID, d.Choice)
 	}
 	cap := defaultLeaseCap
 	if crec.LeaseCapSeconds > 0 {
@@ -105,18 +127,20 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, r
 		Touches: strings.Join(crec.Grants, ", "), Expires: match.ExpiresAt}
 	fmt.Fprintln(os.Stderr, card.Body())
 	fmt.Fprintf(os.Stderr, "lease: %s\n%s\n", lease, card.Footer())
-	pass, err := readPassphrase(approvalcard.Passphrase+": ", pfromStdin)
-	if err != nil {
-		return fail(err)
-	}
-	ok, err := approval.Verify(paths, pass)
-	if err != nil {
-		return fail(err)
-	}
-	if !ok {
-		audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteRejected, Subject: match.Subject,
-			Extra: map[string]string{"request": match.RequestID[:8], "reason": "bad_passphrase"}})
-		return fail(fmt.Errorf("incorrect passphrase"))
+	if deviceFile == "" {
+		pass, err := readPassphrase(approvalcard.Passphrase+": ", pfromStdin)
+		if err != nil {
+			return fail(err)
+		}
+		ok, err := approval.Verify(paths, pass)
+		if err != nil {
+			return fail(err)
+		}
+		if !ok {
+			audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteRejected, Subject: match.Subject,
+				Extra: map[string]string{"request": match.RequestID[:8], "reason": "bad_passphrase"}})
+			return fail(fmt.Errorf("incorrect passphrase"))
+		}
 	}
 
 	// Mint the lease: unbound, same grants, short expiry, not portable.
@@ -159,8 +183,8 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, r
 		fmt.Fprintf(os.Stderr, "dop approve-remote: git push failed (%v) — run `dop push` manually\n", err)
 	}
 	audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteApproved, Subject: match.Subject,
-		Extra: map[string]string{"request": match.RequestID[:8], "host": match.Host, "agent_name": match.AgentName,
-			"lease_subject": leaseSubject, "lease": lease.String(), "expires_at": expiresAt.Format(time.RFC3339)}})
+		Extra: withVia(map[string]string{"request": match.RequestID[:8], "host": match.Host, "agent_name": match.AgentName,
+			"lease_subject": leaseSubject, "lease": lease.String(), "expires_at": expiresAt.Format(time.RFC3339)}, via)})
 	fmt.Fprintf(os.Stderr, "dop approve-remote: leased %s to %s on %s for %s (as %s, expires %s)\n",
 		match.Subject, match.AgentName, match.Host, lease, leaseSubject, expiresAt.Local().Format("15:04"))
 	return 0

@@ -57,7 +57,7 @@ echo -n "$PASS" | "$DOP" admin login --passphrase-stdin >/dev/null 2>&1
 "$DOP" grant add --id github.read --integration github --token read --env-prefix GITHUB --tags read >/dev/null 2>&1
 "$DOP" grant add --id github.write --integration github --token write --env-prefix GITHUB_RW --tags write >/dev/null 2>&1
 
-# A few bearers so List › Bearers isn't empty.
+# A few bearers so the Agents hub isn't empty.
 "$DOP" token issue --no-bind --name deploy-agent --grants github.read,github.write --expires 30d >/dev/null 2>&1
 "$DOP" token issue --no-bind --name triage-bot --grants linear.read --expires 7d >/dev/null 2>&1
 

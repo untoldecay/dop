@@ -90,6 +90,13 @@ usage:
   dop approve <SAS>                              approve a pending claim
   dop reject <SAS>                               reject a pending claim
   dop approve-remote --subject S | --list        approve a claim staged by dop claim --remote
+                                                 --device-decision FILE: a signed phone answer instead of the passphrase
+
+  # Phone approver (iPhone app + relay)
+  dop phone pair [--relay URL] [--name LABEL]    pair a phone: QR + link, fingerprint, approval passphrase
+  dop phone list                                 list paired phones
+  dop phone remove <id|name>                     unpair a phone (approval passphrase)
+  dop phone test [<id|name>]                     send a test card, wait for the signed answer
 
   # Common
   dop pull                                       git pull vault
@@ -108,6 +115,8 @@ env:
   DOP_TOKEN_FILE                path to a file containing a bearer (alternative to env)
   DOP_VAULT                     override vault path
   DOP_NO_TUI                    disable TUI on 'dop' alone (agents/cron)
+  DOP_PHONE_RELAY               relay for dop phone pair when --relay is not given (else the phone_relay preference)
+  DOP_NO_PHONE=1                the approval watcher does not forward questions to paired phones
   DOP_ADMIN_TTL                 admin session idle timeout (default 15m)
   DOP_ADMIN_MAX_TTL             admin session absolute timeout (default 60m)
   DOP_AUTO_PULL                 max staleness before dop exec auto-pulls (default 5m)
@@ -157,6 +166,8 @@ func main() {
 		os.Exit(runApproveRemote(os.Args[2:]))
 	case "reject":
 		os.Exit(runReject(os.Args[2:]))
+	case "phone":
+		os.Exit(runPhone(os.Args[2:]))
 	case "pending":
 		os.Exit(runPending(os.Args[2:]))
 	case "exec":

@@ -96,7 +96,7 @@ Approval records the agent's key type and, for P-256, seals the env to the agent
 
 A rejected or revoked remote claim leaves an orphan key on the server; `dop agent sweep` there removes it. On a server the `--remote` flag is implied: a plain `dop claim <PIN>` stages the claim too.
 
-**Portable bearers on a server.** When the agent needs one of Alice's portable bearers it runs `dop use <subject>`; on a server that asks for a **lease** instead of printing the bearer. Alice's Mac shows the dialog with three buttons — Deny, a duration that cycles 10 min → 30 min → 1 hour, Approve — or the row sits under Bearers › Pending in the TUI. The server receives a fresh bearer with the same grants that dies at the end of the lease, reuses it for every shell call until then, and asks again after. The longest lease Alice can grant is set when she makes the bearer portable (`--lease-cap`, 1 hour by default).
+**Portable bearers on a server.** When the agent needs one of Alice's portable bearers it runs `dop use <subject>`; on a server that asks for a **lease** instead of printing the bearer. Alice's Mac shows the dialog with three buttons — Deny, a duration that cycles 10 min → 30 min → 1 hour, Approve — or the row sits under Agents › Pending in the TUI. The server receives a fresh bearer with the same grants that dies at the end of the lease, reuses it for every shell call until then, and asks again after. The longest lease Alice can grant is set when she makes the bearer portable (`--lease-cap`, 1 hour by default).
 
 ## Gotchas
 

@@ -20,7 +20,9 @@
 package tui
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -40,6 +42,8 @@ import (
 	"github.com/fray/dop/internal/admin"
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/pendingclaim"
+	"github.com/fray/dop/internal/phone"
+	"github.com/fray/dop/internal/phone/phonetest"
 	"github.com/fray/dop/internal/remoteclaim"
 	"github.com/fray/dop/internal/remoteuse"
 	"github.com/fray/dop/internal/userprefs"
@@ -374,6 +378,8 @@ func TestWalkScreens(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(bin, b), nil, 0o755))
 	}
 	t.Setenv("PATH", bin)
+	t.Setenv("DOP_PHONE_VAULT_LABEL", "walk-mac") // the Devices hub names this machine
+	t.Setenv("DOP_PHONE_RELAY", "")
 
 	paths, err := config.Resolve()
 	must(t, err)
@@ -394,7 +400,7 @@ func TestWalkScreens(t *testing.T) {
 	walkGrants(w)
 	walkBearers(w)
 	walkTeam(w)
-	walkRemove(w)
+	walkDevices(w)
 	walkVaultOps(w)
 	walkMore(w)
 	walkEdge(w)
@@ -610,7 +616,16 @@ func walkMenu(w *walker) {
 	w.dump("menu-admin-help", "Menu · admin top level · expanded help")
 	w.reset()
 	w.keys("down")
-	w.dump("menu-admin-cursor", "Menu · admin top level · cursor on Issue")
+	w.dump("menu-admin-cursor", "Menu · admin top level · cursor on Agents")
+}
+
+// toHub opens hub k (1-4) from launch, loads it (the cursor sits on
+// its first create row) and presses extra.
+func (w *walker) toHub(k string, extra ...string) {
+	w.reset()
+	w.keys(k)
+	w.load()
+	w.keys(extra...)
 }
 
 // esc presses esc and records where it lands (<screen>-esc): every
@@ -622,19 +637,19 @@ func walkIntegrationAdd(w *walker) {
 	w.flow = "integration-add"
 	w.reset()
 	w.keys("1")
-	w.dump("menu-add", "Menu · Add group")
-	w.keys("1")
+	w.dump("integrations-hub-loading", "Integrations hub · loading")
+	w.load()
+	w.dump("integrations-hub", "Integrations hub · cursor on New integration", "key")
+	w.keys("enter")
 	w.dump("integration-add-pick", "Add integration · new or existing", "key")
 	w.keys("?")
 	w.dump("integration-add-help", "Add integration · expanded help")
 	w.esc()
 	w.esc()
-	w.reset()
-	w.keys("1", "1", "enter")
+	w.toHub("1", "enter", "enter")
 	w.dump("integration-add-integ-empty", "Add integration · 1 of 3 · integration, empty", "key")
 	w.esc()
-	w.reset()
-	w.keys("1", "1", "enter", "down", "down", "down", "down", "down")
+	w.toHub("1", "enter", "enter", "down", "down", "down", "down", "down")
 	w.dump("integration-add-integ-next", "Add integration · cursor on Next")
 	w.keys("enter")
 	w.dump("integration-add-name-required", "Add integration · name required", "edge")
@@ -643,7 +658,7 @@ func walkIntegrationAdd(w *walker) {
 	w.keys("Notion Mirror")
 	w.dump("integration-add-name", "Add integration · name typed (saved-as hint)")
 	w.esc()
-	toKind := func() { w.reset(); w.keys("1", "1", "enter", "enter", "Notion Mirror", "enter") }
+	toKind := func() { w.toHub("1", "enter", "enter", "enter", "Notion Mirror", "enter") }
 	toKind()
 	w.dump("integration-add-name-done", "Add integration · name set, cursor on kind")
 	w.keys("enter")
@@ -746,18 +761,15 @@ func walkIntegrationAdd(w *walker) {
 	w.send("guiUnlockResultMsg", guiUnlockResultMsg{success: false, stderr: "cancelled"})
 	w.dump("integration-add-unlock-cancelled", "Add integration · unlock cancelled, back on the review", "edge")
 	// existing integration: starts on the credential, step 1 shown done
-	w.reset()
-	w.keys("1", "1", "down", "down", "down", "down")
+	w.toHub("1", "enter", "down", "down", "down", "down")
 	w.dump("integration-add-pick-existing", "Add integration · cursor on notion")
 	w.keys("enter")
 	w.dump("integration-add-existing", "Add integration · credential on notion (no Advanced)")
 	w.esc()
-	w.reset()
-	w.keys("1", "1", "enter", "enter", "notion", "enter", "down", "down", "down", "down", "enter")
+	w.toHub("1", "enter", "enter", "enter", "notion", "enter", "down", "down", "down", "down", "enter")
 	w.dump("integration-add-name-taken", "Add integration · notion already exists", "edge")
 	// main line: every default (api, scan no, read-only, default protection)
-	w.reset()
-	w.keys("1", "1", "enter", "enter")
+	w.toHub("1", "enter", "enter", "enter")
 	w.text("Team docs mirror")
 	w.keys("enter", "enter", "enter", "down", "enter")
 	w.text("https://api.notion.com/v1")
@@ -769,15 +781,13 @@ func walkIntegrationAdd(w *walker) {
 // ── grant-add ── (one dense form, review)
 func walkGrantAdd(w *walker) {
 	w.flow = "grant-add"
-	w.reset()
-	w.keys("1", "2")
+	w.toHub("1", "tab", "enter")
 	w.dump("grant-add-form", "Add grant · prefilled from the first integration", "key")
 	w.keys("?")
 	w.dump("grant-add-help", "Add grant · expanded help")
 	w.esc()
 	w.esc()
-	w.reset()
-	w.keys("1", "2", "down")
+	w.toHub("1", "tab", "enter", "down")
 	w.dump("grant-add-integ-row", "Add grant · cursor on integration")
 	w.keys("enter")
 	w.dump("grant-add-integration", "Add grant · integration picker open")
@@ -794,8 +804,7 @@ func walkGrantAdd(w *walker) {
 	w.dump("grant-add-review", "Add grant · review", "key")
 	w.esc()
 	toReview := func() {
-		w.reset()
-		w.keys("1", "2", "down", "enter", "down", "down", "down", "enter", "enter", "down", "enter", "down", "down", "down", "enter")
+		w.toHub("1", "tab", "enter", "down", "enter", "down", "down", "down", "enter", "enter", "down", "enter", "down", "down", "down", "enter")
 	}
 	toReview()
 	w.keys("enter")
@@ -807,20 +816,17 @@ func walkGrantAdd(w *walker) {
 	w.dump("grant-add-done", "Add grant · saved")
 	w.keys("enter")
 	w.dump("grant-add-menu-flash", "Menu · flash after grant save")
-	w.reset()
-	w.keys("1", "2", "enter", "ctrl+u", "github", "enter", "down", "down", "down", "down", "down", "enter")
+	w.toHub("1", "tab", "enter", "enter", "ctrl+u", "github", "enter", "down", "down", "down", "down", "down", "enter")
 	w.dump("grant-add-id-taken", "Add grant · grant id already exists", "edge")
 	// main line: first integration, first credential, defaults
-	w.reset()
-	w.keys("1", "2")
+	w.toHub("1", "tab", "enter")
 	w.line("down", "down", "down", "down", "down", "down", "enter", "enter")
 }
 
 // ── issue ── (wizard: enter next, esc / shift+tab prev, space toggle, ctrl+a all, n none; then review)
 func walkIssue(w *walker) {
 	w.flow = "issue"
-	w.reset()
-	w.keys("2")
+	w.toHub("2", "enter")
 	w.dump("issue-subject-empty", "Issue · 1 of 4 · subject empty")
 	w.keys("claude-code-laptop")
 	w.dump("issue-subject", "Issue · subject typed")
@@ -855,8 +861,7 @@ func walkIssue(w *walker) {
 	w.esc()
 
 	toPortable := func() {
-		w.reset()
-		w.keys("2", "claude-code-laptop", "enter", " ", "down", "down", "down", " ", "enter",
+		w.toHub("2", "enter", "claude-code-laptop", "enter", " ", "down", "down", "down", " ", "enter",
 			"down", "down", "down", "down", "down", "enter", "10d", "enter")
 	}
 	toPortable()
@@ -890,17 +895,14 @@ func walkIssue(w *walker) {
 	w.send("issueResultMsg", issueResultMsg{err: "vault push rejected (non-fast-forward)"})
 	w.dump("issue-error", "Issue · issue failed (review + error)", "edge")
 
-	w.reset()
-	w.keys("2", "billing-agent", "enter", "down", "down", " ", "enter", "enter", "enter")
+	w.toHub("2", "enter", "billing-agent", "enter", "down", "down", " ", "enter", "enter", "enter")
 	w.dump("issue-protected-pass", "Issue · protected grant → approval passphrase")
 	w.esc()
-	w.reset()
-	w.keys("2", "enter")
+	w.toHub("2", "enter", "enter")
 	w.dump("issue-subject-required", "Issue · subject required", "edge")
 	w.esc()
 	// main line: space on the first grant, then defaults (72h, not portable), review, issue
-	w.reset()
-	w.keys("2")
+	w.toHub("2", "enter")
 	w.text("claude-code-laptop")
 	w.line("enter", " ", "enter", "enter", "enter", "enter")
 }
@@ -908,8 +910,7 @@ func walkIssue(w *walker) {
 // ── invite: device + team member ──
 func walkInvites(w *walker) {
 	w.flow = "invite"
-	w.reset()
-	w.keys("1", "3")
+	w.toHub("3", "down", "enter")
 	w.dump("invite-device-empty", "Invite device · 1 of 3 · label empty")
 	w.keys("enter")
 	w.dump("invite-device-name-required", "Invite device · label required", "edge")
@@ -945,8 +946,7 @@ func walkInvites(w *walker) {
 	w.keys("enter")
 	w.dump("invite-done-flash", "Menu · invite left open (flash)")
 
-	w.reset()
-	w.keys("1", "3", "mac-mini", "enter", "enter", "approve-me-please", "enter", "enter")
+	w.toHub("3", "down", "enter", "mac-mini", "enter", "enter", "approve-me-please", "enter", "enter")
 	w.send("inviteLine", inviteLine{line: "  PIN:        AB-CD-EF   (valid 7d)"})
 	w.send("inviteLine", inviteLine{line: "  invite_id:  3f9a0c1d2e4b5a69"})
 	w.send("inviteLine", inviteLine{line: "  vault URL:  git@github.com:acme/dop-vault.git"})
@@ -956,8 +956,7 @@ func walkInvites(w *walker) {
 	w.send("teamCancelDoneMsg", teamCancelDoneMsg{id: "3f9a0c1d2e4b5a69"})
 	w.dump("invite-cancelled-flash", "Menu · invite cancelled (flash)")
 
-	w.reset()
-	w.keys("1", "4")
+	w.toHub("4", "enter")
 	w.dump("invite-member-empty", "Invite team member · 1 of 2 · label empty")
 	w.keys("alex", "enter")
 	w.dump("invite-member-pass", "Invite team member · passphrase (no identity step)")
@@ -970,8 +969,7 @@ func walkInvites(w *walker) {
 	w.keys("?")
 	w.dump("invite-member-failed-output", "Invite team member · failed · last output behind ?", "edge")
 	// main line: separate identity → passphrase → review → running
-	w.reset()
-	w.keys("1", "3")
+	w.toHub("3", "down", "enter")
 	w.text("mac-mini")
 	w.keys("enter", "enter")
 	w.text("approve-me-please")
@@ -981,13 +979,14 @@ func walkInvites(w *walker) {
 // ── integrations list ──
 func walkIntegrations(w *walker) {
 	w.flow = "integrations"
-	w.reset()
-	w.keys("3")
-	w.dump("menu-list", "Menu · List group")
-	w.keys("1")
-	w.dump("integration-list-loading", "Integrations · loading")
-	w.load()
+	w.toHub("1", "down")
 	w.dump("integration-list", "Integrations · list (long name first)", "key", "edge")
+	w.keys("up")
+	w.dump("integration-list-up", "Integrations · up from the first row: New integration")
+	w.keys("down", "tab")
+	w.dump("integrations-hub-grants", "Integrations hub · Grants tab (New grant first)", "key")
+	w.keys("tab")
+	w.dump("integrations-hub-back", "Integrations hub · back on the Services tab")
 	w.keys("?")
 	w.dump("integration-list-help", "Integrations · expanded help")
 	w.esc()
@@ -998,7 +997,7 @@ func walkIntegrations(w *walker) {
 	w.esc()
 	w.keys("g", "g") // back to by name: the grouping is remembered in prefs
 	w.esc()
-	open := func() { w.reset(); w.keys("3", "1"); w.load() }
+	open := func() { w.toHub("1", "down") }
 	open()
 	w.keys("down", "down", "down", "enter")
 	w.dump("integration-detail", "Integrations · notion · Info tab", "key")
@@ -1042,13 +1041,29 @@ func walkIntegrations(w *walker) {
 	w.keys("enter")
 	w.send("integActionMsg", integActionMsg{err: "integration set-token: vault push rejected (non-fast-forward)"})
 	w.dump("integration-action-error", "Integrations · rotate failed (error on the form)", "key", "edge")
+	// Remove: the reseal / revoke preview before every removal (dop-c6l.7).
 	tok()
-	w.keys("down", "down", "down", "enter")
-	w.dump("integration-token-remove-confirm", "Integrations · remove credential confirm")
+	w.keys("down", "down", "down", "down", "enter")
+	w.dump("integration-token-remove-preview", "Integrations · Remove credential · reseal / revoke preview", "key")
 	w.esc()
-	w.keys("enter", "y")
-	w.send("integActionMsg", integActionMsg{})
-	w.dump("integration-token-removed", "Integrations · credential removed")
+	w.dump("integration-token-remove-cancel", "Integrations · preview cancelled, back on the Credentials tab")
+	w.keys(" ", " ")
+	w.dump("integration-tokens-ticked", "Integrations · notion · both credentials ticked (space)", "key")
+	w.keys("r")
+	w.dump("integration-tokens-remove-preview", "Integrations · r on the ticked credentials · preview (integration goes too)", "key")
+	w.keys("enter")
+	w.dump("integration-tokens-removing", "Integrations · removing credentials")
+	w.send("integrationRemoveResultMsg", integrationRemoveResultMsg{err: "dop integration remove-token: vault push rejected (non-fast-forward)"})
+	w.dump("integration-tokens-remove-error", "Integrations · remove failed (error on the preview)", "edge")
+	w.keys("enter")
+	w.send("integrationRemoveResultMsg", integrationRemoveResultMsg{})
+	w.dump("integration-tokens-removed", "Integrations · integration removed")
+	w.keys("enter")
+	w.dump("integration-tokens-removed-back", "Integrations · back on the list · flash")
+	open()
+	w.keys("down", "r")
+	w.dump("integration-remove-row-preview", "Integrations · r on the github row · preview", "key")
+	w.esc()
 
 	// n — rename credential: one input, enter saves
 	tok()
@@ -1194,7 +1209,7 @@ func walkIntegrations(w *walker) {
 // ── grants list ──
 func walkGrants(w *walker) {
 	w.flow = "grants"
-	open := func() { w.reset(); w.keys("3", "2"); w.load() }
+	open := func() { w.toHub("1", "tab", "down") }
 	open()
 	w.dump("grant-list", "Grants · list (long id)", "edge")
 	w.keys("?")
@@ -1287,7 +1302,7 @@ func walkGrants(w *walker) {
 // ── bearers list ──
 func walkBearers(w *walker) {
 	w.flow = "bearers"
-	open := func() { w.reset(); w.keys("3", "3"); w.load() }
+	open := func() { w.toHub("2", "down") }
 	open()
 	w.dump("bearer-list", "Bearers · active", "key")
 	w.keys("?")
@@ -1461,7 +1476,7 @@ func walkBearers(w *walker) {
 // ── team ──
 func walkTeam(w *walker) {
 	w.flow = "team"
-	open := func() { w.reset(); w.keys("3", "4"); w.load() }
+	open := func() { w.toHub("4", "down", "down") }
 	open()
 	w.dump("team-members", "Team · members tab")
 	w.keys("tab")
@@ -1494,17 +1509,14 @@ func walkTeam(w *walker) {
 	w.dump("team-delete-done", "Team · invite cancelled (flash)")
 
 	// Add → Team member by key
-	w.reset()
-	w.keys("1", "5")
+	w.toHub("4", "down", "enter")
 	w.dump("team-add-name", "Add team member · 1 of 4 · name")
 	w.esc()
-	w.keys("5")
-	w.keys("enter")
+	w.keys("enter", "enter")
 	w.dump("team-add-name-required", "Add team member · name required", "edge")
 	w.keys("bob", "enter", "ssh-ed25519 AAAAC3Nza", "enter")
 	w.dump("team-add-bad-pubkey", "Add team member · not an age recipient", "edge")
-	w.reset()
-	w.keys("1", "5", "bob", "enter", "age1zvkyg2lqzraa2lnjvqej32nkuu0ues2s82hzrye869xeexvn73equnujwj", "enter", "enter", "Bob's MacBook")
+	w.toHub("4", "down", "enter", "bob", "enter", "age1zvkyg2lqzraa2lnjvqej32nkuu0ues2s82hzrye869xeexvn73equnujwj", "enter", "enter", "Bob's MacBook")
 	w.dump("team-add-filled", "Add team member · last step filled")
 	w.keys("enter")
 	w.dump("team-add-review", "Add team member · review")
@@ -1513,89 +1525,123 @@ func walkTeam(w *walker) {
 	w.send("teamAddResultMsg", teamAddResultMsg{})
 	w.dump("team-add-done", "Add team member · added")
 	w.keys("x")
-	w.dump("team-add-flash", "Menu · team member added (flash)")
-}
+	w.dump("team-add-flash", "Team · member added (flash)")
 
-// ── remove group ──
-func walkRemove(w *walker) {
-	w.flow = "remove"
-	w.reset()
-	w.keys("4")
-	w.dump("menu-remove", "Menu · Remove group")
-	w.keys("1")
+	// Remove a member from its row: the rotation checklist first.
+	open()
+	w.keys("r")
 	w.load()
-	w.dump("revoke-pick", "Revoke bearer · pick")
-	w.keys("enter")
-	w.dump("revoke-confirm", "Revoke bearer · confirm")
+	w.dump("team-remove-confirm", "Team · remove alex · rotation checklist", "key")
 	w.esc()
-	w.keys("enter", "y")
-	w.dump("revoke-running", "Revoke bearer · revoking")
-	w.send("revokeResultMsg", revokeResultMsg{err: "revoke: vault push rejected"})
-	w.dump("revoke-error", "Revoke bearer · failed", "edge")
-	w.keys("y")
-	w.send("revokeResultMsg", revokeResultMsg{})
-	w.dump("revoke-done", "Done · done screen")
-	w.keys("enter")
-	w.dump("revoke-flash", "Menu · revoked (flash)")
-
-	w.reset()
-	w.keys("4", "2")
+	w.keys("r")
 	w.load()
-	w.dump("grant-remove-pick", "Remove grant · pick")
 	w.keys("enter")
-	w.dump("grant-remove-pick-confirm", "Remove grant · confirm")
-	w.esc()
-	w.keys("enter", "y")
-	w.dump("grant-remove-pick-running", "Remove grant · removing")
-	w.send("grantRemoveResultMsg", grantRemoveResultMsg{err: "grant remove: grant is protected — owner passphrase required"})
-	w.dump("grant-remove-pick-error", "Remove grant · failed", "edge")
-	w.keys("y")
-	w.send("grantRemoveResultMsg", grantRemoveResultMsg{})
-	w.dump("grant-remove-pick-done", "Done · done screen")
-	w.keys("enter")
-	w.dump("grant-remove-pick-flash", "Menu · grant removed (flash)")
-
-	w.reset()
-	w.keys("4", "3")
-	w.load()
-	w.dump("integration-remove-pick", "Remove credentials · pick service")
-	w.keys("down", "enter")
-	w.dump("integration-remove-tokens", "Remove credentials · pick credentials")
-	w.esc()
-	w.keys("enter", "enter")
-	w.dump("integration-remove-required", "Remove credentials · select at least one", "edge")
-	w.keys(" ")
-	w.dump("integration-remove-selected", "Remove credentials · one selected")
-	w.keys("enter")
-	w.dump("integration-remove-preview", "Remove credentials · cascade preview", "key")
-	w.esc()
-	w.keys("enter", "y")
-	w.dump("integration-remove-pick-running", "Remove credentials · removing")
-	w.send("integrationRemoveResultMsg", integrationRemoveResultMsg{err: "integration remove: vault push rejected"})
-	w.dump("integration-remove-pick-error", "Remove credentials · failed", "edge")
-	w.keys("y")
-	w.send("integrationRemoveResultMsg", integrationRemoveResultMsg{})
-	w.dump("integration-remove-pick-done", "Done · done screen")
-	w.keys("enter")
-	w.dump("integration-remove-pick-flash", "Menu · credentials removed (flash)")
-
-	w.reset()
-	w.keys("4", "4")
-	w.load()
-	w.dump("team-remove-pick", "Remove team member · pick")
-	w.keys("down", "enter")
-	w.dump("team-remove-confirm", "Remove team member · rotation checklist")
-	w.esc()
-	w.keys("enter", "y")
-	w.dump("team-remove-running", "Remove team member · removing")
+	w.dump("team-remove-running", "Team · removing alex")
 	w.send("teamRemoveResultMsg", teamRemoveResultMsg{err: "team remove: cannot remove the last admin with a live session"})
-	w.dump("team-remove-error", "Remove team member · failed", "edge")
+	w.dump("team-remove-error", "Team · remove failed (back on the checklist)", "edge")
 	w.keys("y")
 	w.send("teamRemoveResultMsg", teamRemoveResultMsg{})
-	w.dump("team-remove-done", "Done · done screen")
+	w.dump("team-remove-done", "Team · member removed")
 	w.keys("enter")
-	w.dump("team-remove-flash", "Menu · team member removed (flash)")
+	w.dump("team-remove-flash", "Team · member removed (flash)")
 }
+
+// ── devices: phones, this machine, Pair phone ──
+func walkDevices(w *walker) {
+	w.flow = "devices"
+	w.writeVault(walkVault + walkPhones)
+	open := func() { w.toHub("3") }
+	open()
+	w.dump("devices-hub", "Devices hub · cursor on Pair phone", "key")
+	w.keys("down", "down")
+	w.dump("devices-phone", "Devices · cursor on a paired phone")
+	w.keys("enter")
+	w.dump("devices-phone-detail", "Devices · phone detail")
+	w.keys("r")
+	w.dump("devices-phone-remove", "Devices · remove phone · approval passphrase", "key")
+	w.keys("approve-me-please", "enter")
+	w.dump("devices-phone-removing", "Devices · removing the phone")
+	w.send("phoneRemovedMsg", phoneRemovedMsg{err: "dop phone remove: incorrect passphrase"})
+	w.dump("devices-phone-remove-error", "Devices · remove failed (passphrase again)", "edge")
+	w.keys("approve-me-please", "enter")
+	w.send("phoneRemovedMsg", phoneRemovedMsg{})
+	w.dump("devices-phone-removed", "Devices · phone removed")
+
+	// Pair phone with no relay set: the flow asks for it first.
+	open()
+	w.keys("enter")
+	w.dump("pair-relay", "Pair phone · relay URL (none configured)", "key")
+	w.send("pairRelayMsg", pairRelayMsg{url: "https://relay.example.com"})
+	w.dump("pair-relay-prefilled", "Pair phone · relay prefilled from a paired phone", "key")
+	w.keys("ctrl+u", "relay.example.com", "enter")
+	w.dump("pair-relay-bad", "Pair phone · relay URL must be https", "edge")
+	w.keys("ctrl+u", "https://relay.example.com", "enter")
+	w.dump("pair-opening", "Pair phone · opening the slot")
+	sess := &phone.PairSession{RelayURL: "https://relay.example.com", ID: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Secret: make([]byte, 32)}
+	sess.Link = phone.PairLink(sess.RelayURL, sess.ID, sess.Secret, "walk-mac", make([]byte, 32))
+	w.send("pairOpenedMsg", pairOpenedMsg{sess: sess})
+	w.dump("pair-waiting", "Pair phone · QR + link, waiting for the phone", "key")
+	w.send("pairPollMsg", pairPollMsg{err: errors.New("relay: HTTP 502")})
+	w.dump("pair-waiting-retry", "Pair phone · relay hiccup, still waiting", "edge")
+	ph := phonetest.NewPhone("Cam's iPhone")
+	ph.InboxToken = "walk-inbox-token" // what registering with the relay hands the phone
+	resp := ph.PairResponse(sess.ID, sess.Secret)
+	w.send("pairPollMsg", pairPollMsg{resp: &resp})
+	w.dump("pair-compare", "Pair phone · fingerprint to compare + approval passphrase", "key")
+	w.keys("enter")
+	w.dump("pair-pass-required", "Pair phone · passphrase required", "edge")
+	w.keys("approve-me-please", "enter")
+	w.dump("pair-saving", "Pair phone · saving")
+	w.send("pairSavedMsg", pairSavedMsg{err: "dop phone pair: incorrect passphrase"})
+	w.dump("pair-save-error", "Pair phone · wrong passphrase (compare again)", "edge")
+	w.keys("approve-me-please", "enter")
+	w.send("pairSavedMsg", pairSavedMsg{})
+	w.dump("pair-done", "Pair phone · paired")
+	w.keys("enter")
+	w.dump("pair-done-flash", "Devices · paired (flash)")
+	must(w.t, userprefs.Save(w.paths, userprefs.Prefs{})) // later flows start with no relay saved
+
+	// Machines recorded under this admin (dop-c6l.5).
+	w.writeVault(walkVaultMachines())
+	w.toHub("3")
+	w.dump("devices-machines", "Devices · this machine + recorded machines", "key")
+	w.keys("down", "down", "down")
+	w.dump("devices-machine-own", "Devices · cursor on a machine with its own identity")
+	w.keys("enter")
+	w.dump("devices-machine-detail", "Devices · machine detail (own identity)")
+	w.keys("r")
+	w.load()
+	w.dump("devices-machine-team-remove", "Devices · r on an own-identity machine: the team removal checklist", "key")
+	w.toHub("3", "down", "down", "down", "down")
+	w.dump("devices-machine-shared", "Devices · cursor on a shared-identity machine")
+	w.keys("r")
+	w.dump("devices-machine-forget", "Devices · forget a shared machine · the key stays shared", "key", "edge")
+	w.keys("enter")
+	w.dump("devices-machine-forgetting", "Devices · forgetting the machine")
+	w.send("phoneRemovedMsg", phoneRemovedMsg{})
+	w.dump("devices-machine-forgotten", "Devices · machine forgotten")
+	w.keys("enter")
+	w.dump("devices-machine-forgotten-flash", "Devices · machine forgotten (flash)")
+
+	// Team: m marks an older machine's entry as one of mine.
+	w.toHub("4")
+	w.dump("team-machines", "Team · your machines marked in the list", "key")
+	w.keys("down", "down", "m")
+	w.dump("team-mine-running", "Team · m marks alex as one of your machines")
+	w.send("teamMarkDoneMsg", teamMarkDoneMsg{name: "alex"})
+	w.dump("team-mine-done", "Team · marked (flash)", "key")
+	w.keys("down", "m")
+	w.dump("team-mine-own", "Team · m on your own entry is refused", "edge")
+	w.writeVault(walkVault)
+}
+
+// walkPhones — one paired phone, appended to the fixture's top level.
+var walkPhones = func() string {
+	p := phonetest.NewPhone("Cam's iPhone")
+	return "phones:\n  " + p.DeviceID() + ":\n    name: Cam's iPhone\n    signing_pub: " + base64.StdEncoding.EncodeToString(p.SigningPub()) +
+		"\n    agreement_pub: " + base64.StdEncoding.EncodeToString(p.AgreementPub()) +
+		"\n    relay_url: https://relay.example.com\n    inbox_token: walk\n    paired_at: 2026-11-29T10:00:00Z\n"
+}()
 
 // ── vault group ──
 func walkVaultOps(w *walker) {
@@ -1731,10 +1777,10 @@ func walkEdge(w *walker) {
 	w.flow = ""
 	w.writeVault(walkVaultEmpty)
 	must(w.t, os.Rename(w.inviteFile(), w.inviteFile()+".off"))
+	hubs := map[string][]string{"1": {"1", "down"}, "2": {"1", "tab", "down"}, "3": {"2", "down"}, "4": {"4", "down", "down"}}
 	list := func(k, slug, title string, tags ...string) {
-		w.reset()
-		w.keys("3", k)
-		w.load()
+		h := hubs[k]
+		w.toHub(h[0], h[1:]...)
 		w.dump(slug, title, append(tags, "edge")...)
 	}
 	list("1", "empty-integrations", "Integrations · empty vault", "key")
@@ -1747,27 +1793,15 @@ func walkEdge(w *walker) {
 	list("4", "empty-team", "Team · no admins")
 	w.keys("tab")
 	w.dump("empty-team-pending", "Team · no pending invites", "edge")
-	w.reset()
-	w.keys("2", "agent", "enter")
+	w.toHub("2", "enter", "agent", "enter")
 	w.dump("empty-issue-grants", "Issue · no grants (free-text fallback)", "edge")
-	w.reset()
-	w.keys("1", "1")
+	w.toHub("1", "enter")
 	w.dump("empty-integration-add", "Add integration · empty vault (only New)", "edge")
-	w.reset()
-	w.keys("1", "2")
+	w.toHub("1", "tab", "enter")
 	w.dump("empty-grant-add", "Add grant · no integrations", "edge")
 	w.esc()
-	for _, r := range []struct{ k, slug, title string }{
-		{"1", "empty-revoke", "Revoke bearer · nothing active"},
-		{"2", "empty-grant-remove", "Remove grant · nothing to remove"},
-		{"3", "empty-integration-remove", "Remove credentials · nothing to remove"},
-		{"4", "empty-team-remove", "Remove team member · no admins"},
-	} {
-		w.reset()
-		w.keys("4", r.k)
-		w.load()
-		w.dump(r.slug, r.title, "edge")
-	}
+	w.toHub("3")
+	w.dump("empty-devices", "Devices · no phones yet", "edge")
 
 	w.writeVault(walkVaultMany())
 	list("3", "overflow-bearers", "Bearers · 16 active (overflows 24 rows)", "key")
@@ -1775,10 +1809,6 @@ func walkEdge(w *walker) {
 		w.keys("down")
 	}
 	w.dump("overflow-bearers-bottom", "Bearers · cursor on last row", "edge")
-	w.reset()
-	w.keys("4", "1")
-	w.load()
-	w.dump("overflow-revoke", "Revoke bearer · long pick list", "edge")
 
 	w.writeVault(walkVault)
 	must(w.t, os.Rename(w.inviteFile()+".off", w.inviteFile()))

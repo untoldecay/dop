@@ -16,7 +16,6 @@ import (
 
 	"github.com/charmbracelet/bubbles/key"
 	"github.com/charmbracelet/bubbles/spinner"
-	"github.com/charmbracelet/bubbles/table"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -942,8 +941,23 @@ type listView struct {
 	doneSubj   string            // subject the done screen reports on
 	doneNote   string            // CLI result line for the done screen
 
-	tbl           *table.Model // list-mode renderer; v.cursor stays the source of truth
+	top           int // first visible bearer row in list mode
 	width, height int
+
+	// Agents hub: the New identity row above the list, the hub title.
+	head  hubHead
+	title string
+}
+
+func (v *listView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) { return v.head.takeOpen() }
+func (v *listView) SetFlash(f string)                               { v.flash = f }
+
+// screenTitle is the list's title: the hub's when it is one.
+func (v *listView) screenTitle() string {
+	if v.title != "" {
+		return v.title
+	}
+	return "Bearers"
 }
 
 // repinTTLPresets — common PIN validity windows offered on repin.
@@ -1281,6 +1295,9 @@ func cliErr(e string) string {
 func (v *listView) updateListMode(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 	vis := v.visible()
 	v.err = ""
+	if v.head.key(mm.String(), &v.cursor, v.rowCount()) {
+		return v, nil
+	}
 	if v.tab == listTabPending {
 		switch k := mm.String(); k {
 		case "enter", "a":
@@ -1499,7 +1516,7 @@ func (v *listView) runAction(a listAction) (tea.Model, tea.Cmd) {
 	case "+":
 		// vault grants minus the ones already on this bearer.
 		if !v.prepareGrantPicker() {
-			v.err = "No grants left to add. Add one first: Add › Grant."
+			v.err = "No grants left to add. Add one first: Integrations › Grants › New grant."
 			return v, nil
 		}
 		v.pendingAction, v.mode = "add", listModeGrantPick
@@ -1984,9 +2001,9 @@ func (v *listView) View() string {
 	}
 	switch {
 	case !v.loaded:
-		return frame(width, height, "Bearers", nil, "", []string{mutedSt.Render("  loading…")}, "", "")
+		return frame(width, height, v.screenTitle(), nil, "", []string{mutedSt.Render("  loading…")}, "", "")
 	case v.loadErr != "":
-		return frame(width, height, "Bearers", nil, "", []string{v.loadErr}, "", footer(width, keyBack))
+		return frame(width, height, v.screenTitle(), nil, "", []string{v.loadErr}, "", footer(width, keyBack))
 	}
 	switch v.mode {
 	case listModeAction:
@@ -2028,9 +2045,10 @@ func (v *listView) View() string {
 	}
 	st := status{err: v.err, flash: v.flash}
 	var body []string
+	onRow := !v.head.on()
 	switch {
 	case v.tab == listTabPending && len(v.pending) > 0:
-		body = v.renderPending()
+		body = v.renderPending(onRow)
 		row := v.pending[v.cursor]
 		h := "key " + midTrunc(row.pubkey, 24)
 		if row.keyType != "" {
@@ -2042,37 +2060,41 @@ func (v *listView) View() string {
 	case len(vis) > 0:
 		// The table gets the body rows the open help leaves, so 16+
 		// bearers scroll inside it while status and footer stay put.
-		rows := frameRows(height)
+		rows := frameRows(height) - v.head.height()
 		if v.help {
 			rows -= len(km.helpLines(width)) + 1
 		}
-		body = append(body, v.renderTable(vis, width, rows))
+		body = append(body, v.renderTable(vis, width, rows, onRow))
 		st.setHint(v.rowHint(vis[v.cursor]))
 	case v.revoked():
 		body = append(body, bodySt.Render("  No revoked bearers."))
 	case len(v.capabilities) == 0:
-		body = append(body, bodySt.Render("  No bearers yet. Issue one from the menu: Issue."))
+		body = append(body, bodySt.Render("  No bearers yet."))
 	default:
-		body = append(body, bodySt.Render("  No active bearers. Issue one from the menu: Issue."))
+		body = append(body, bodySt.Render("  No active bearers."))
 	}
-	if v.rowCount() == 0 {
+	if !onRow {
+		st.hint = ""
+		km.short = []key.Binding{keyOpen, hint("tab", other), keyBack}
+	} else if v.rowCount() == 0 {
 		km.short = km.short[1:] // nothing to open / approve
 		if v.tab == listTabPending {
 			km.short = km.short[1:] // nor reject
 		}
 	}
+	body = append(v.head.lines(&st), body...)
 	body = km.overlay(body, width, frameRows(height), v.help)
-	return frame(width, height, "Bearers", tabs, "", body, st.String(), km.footerLine(width, v.help))
+	return frame(width, height, v.screenTitle(), tabs, "", body, st.String(), km.footerLine(width, v.help))
 }
 
 // renderPending is the Pending tab body: subject, where the claim came
 // from (PIN or remote host), and how long it stays approvable.
-func (v *listView) renderPending() []string {
+func (v *listView) renderPending(focused bool) []string {
 	body := []string{"  " + mutedSt.Render(padTrunc("subject", 24)+"  "+padTrunc("from", 22)+"  expires")}
 	for i, r := range v.pending {
 		cells := padTrunc(r.subject, 24) + "  " + padTrunc(r.where(), 22)
 		left := "in " + humanDuration(time.Until(r.expiresAt))
-		if i == v.cursor {
+		if i == v.cursor && focused {
 			body = append(body, focusSt.Render("› "+cells+"  "+left))
 		} else {
 			body = append(body, "  "+bodySt.Render(cells)+"  "+mutedSt.Render(left))
@@ -2185,43 +2207,33 @@ func (v *listView) rowHint(i int) string {
 	return strings.Join(parts, " · ")
 }
 
-// renderTable lays the visible bearers out with bubbles/table: subject
-// (24, … truncated), expires (relative), grants (rest). v.cursor stays
-// the source of truth; the table is only the renderer.
-func (v *listView) renderTable(vis []int, width, avail int) string {
-	rows := make([]table.Row, 0, len(vis))
-	for _, i := range vis {
-		c := v.capabilities[i]
-		rows = append(rows, table.Row{c.Subject, relDate(c.ExpiresAt), strings.Join(c.Grants, ", ")})
-	}
-	if v.tbl == nil {
-		t := table.New()
-		v.tbl = &t
-	}
-	t := v.tbl
-	t.SetStyles(table.Styles{Header: mutedSt.PaddingRight(2), Cell: lipgloss.NewStyle().PaddingRight(2), Selected: focusSt})
+// renderTable lays the visible bearers out like the other hub lists:
+// subject in the name column (nameColW), then expires and grants muted;
+// the cursor row in focus with ›. v.cursor stays the source of truth;
+// v.top scrolls the window so the cursor row stays visible.
+func (v *listView) renderTable(vis []int, width, avail int, focused bool) string {
 	exp := "expires"
 	if v.revoked() {
 		exp = "expired"
 	}
-	t.SetColumns([]table.Column{{Title: "subject", Width: 24}, {Title: exp, Width: 10}, {Title: "grants", Width: max(width-42, 6)}})
-	t.SetRows(rows)
-	t.SetHeight(min(len(rows)+1, max(avail, 2))) // +1 = header
-	// Step one row at a time: MoveUp/MoveDown keep the viewport offset
-	// in sync, SetCursor does not.
-	for n := len(rows); n > 0 && t.Cursor() < v.cursor; n-- {
-		t.MoveDown(1)
+	grantW := max(width-2-nameColW-2-10-2, 6)
+	lines := []string{"  " + mutedSt.Render(padTrunc("subject", nameColW)+"  "+padTrunc(exp, 10)+"  grants")}
+	n := max(avail-1, 1) // -1 = header
+	if v.cursor < v.top {
+		v.top = v.cursor
 	}
-	for n := len(rows); n > 0 && t.Cursor() > v.cursor; n-- {
-		t.MoveUp(1)
+	if v.cursor >= v.top+n {
+		v.top = v.cursor - n + 1
 	}
-	lines := strings.Split(t.View(), "\n")
-	for i, ln := range lines {
-		// ponytail: the only styled body row is the selected one.
-		if i > 0 && strings.Contains(ln, "\x1b") {
-			lines[i] = focusSt.Render("› ") + ln
+	v.top = max(0, min(v.top, len(vis)-n))
+	for row := v.top; row < len(vis) && row < v.top+n; row++ {
+		c := v.capabilities[vis[row]]
+		subj := padTrunc(c.Subject, nameColW)
+		rest := strings.TrimRight(padTrunc(relDate(c.ExpiresAt), 10)+"  "+padTrunc(strings.Join(c.Grants, ", "), grantW), " ")
+		if focused && row == v.cursor {
+			lines = append(lines, focusSt.Render("› "+subj+"  "+rest))
 		} else {
-			lines[i] = strings.TrimRight("  "+ln, " ")
+			lines = append(lines, "  "+bodySt.Render(subj)+"  "+mutedSt.Render(rest))
 		}
 	}
 	return strings.Join(lines, "\n")

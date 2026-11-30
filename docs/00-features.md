@@ -21,6 +21,7 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | Credentials | Protected audit trail | 3 event kinds: `protected_create`, `protected_token_issue`, `protected_bypass_attempt`. | v1.13.0-rc12 |
 | Credentials | Several owners | `dop integration protect --add-owner` / TUI Owners: co-admins act on a protected integration with their own approval passphrase; the protector stays pinned; grants follow. `protected_owners` audit event. | v1.21 |
 | Approval | Native dialog for remote questions | The session daemon watches the vault repo and raises the macOS dialog for remote claims and lease requests; lease dialog: Deny · duration ▸ · Approve. One approval card (fields, wording, mood per kind) behind every surface: dialog, CLI prompts, TUI pending screens, both tunnel web pages, print guard. | v1.21 |
+| Approval | Phone approver | `dop phone pair` pairs an iPhone (QR, fingerprint, approval passphrase); the watcher seals open lease requests and remote claims to it through a relay that can read nothing; a Face ID-signed answer, re-checked by `approve-remote --device-decision`, replaces the passphrase. `dop phone list / remove / test`. | v1.22 |
 | Agents | Remote lease of a portable bearer | `dop use --remote` on a server asks; the admin picks 10 min / 30 min / 1 h in the TUI or `approve-remote --use`; a fresh unbound bearer sealed to a one-shot key, dies at expiry; local `dop use` unchanged. | v1.21 |
 | Credentials | Token lifecycle | `set-token` command (CLI + TUI): rotate value, edit scope note. Secret-safe (stdin only, never on argv). | v1.13.0-rc16 |
 | Credentials | Stale pending-claim reaper | Orphan `.json` files from SIGKILL/power-loss auto-clean on `dop claim --status`. | v1.13.0-rc17 |
@@ -53,7 +54,9 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | Approval UX | 5-minute pending-claim window | Comfortable scan + unlock + type, bounded attacker window. | v1.0 |
 | Approval UX | Rate limiting | 8 attempts shared across web + CLI (attacker can't bypass web counters from CLI). | v1.6.3 |
 | Approval UX | SAS verification code | 6-digit code admin + approver verify out-of-band; defends against DNS/BGP tunnel hijack. | v1.0 |
-| TUI | Hierarchical menu | 6 primaries (Add / Issue / List / Remove / Vault / More). Verbs, not categories. 1-5 + M keyboard jumps. | v1.13.0-rc19 |
+| TUI | Object hubs | 6 primaries: Integrations (Services + Grants tabs), Agents, Devices, Team, Vault, More; 1-5 + M jump. Each hub's first rows create (New integration, New grant, New identity, Pair phone, Add machine, Invite member, Add by key); the list follows with its row actions (`enter` / `e` / `r`, `g` group, `m` move). Removing from a row reaches the same flows the old Remove menu did (a team member through the rotation checklist). Replaces the v1.13 Add / Issue / List / Remove menu. | v1.22 |
+| TUI | Remove preview | Integrations › open one › Credentials: `space` ticks credentials, `r` removes them (or the one under the cursor); `r` on an integration row removes it whole. Both show the grants dropped and the bearers resealed / left stale / revoked before the confirm. | v1.22 |
+| TUI | Pair phone | Devices › Pair phone: QR + link, waits for the phone, shows its fingerprint to compare, asks the approval passphrase, stores it. The relay URL is asked once (prefilled from a phone already paired) and saved as `phone_relay`. Paired phones listed under Devices; `r` removes one. | v1.22 |
 | TUI | Preset pickers | Scope, kind, protection, probe, advanced fields — same shape across every form. `other…` escape to free-text. | v1.13.0-rc7 |
 | TUI | Token drill-down | Enter on an integration → token picker → view/edit scope/rotate value/remove per token. | v1.13.0-rc16 |
 | TUI | Integration-level edit | `e` on the list opens kind/description/URL form; pre-populated with current values. | v1.13.0-rc16 |
@@ -62,7 +65,8 @@ Every DOP feature as of **v1.21.0**, in one scannable table. Grouped by surface,
 | TUI | Shared metadata block | Same renderer across integration drill-down and detail pane. Single source of truth for field order + empty-row logic. | v1.13.0-rc17 |
 | TUI | `kvLine` detail helper | Shared label-padded row renderer across every detail pane (integration / grant / bearer). | v1.13.0-rc18 |
 | TUI | `\|` separators | Mole-style keybinding legends in every help footer. | v1.13.0-rc20 |
-| TUI | Pending-claim banner | `a` from the main menu opens the inline approver when a claim is live. | v1.7 |
+| TUI | Devices: your machines | Devices lists this machine and the machines recorded under you: a machine invite records the joining machine (own or shared identity). `r` on one with its own identity opens the team removal with the rotation checklist; on a shared-identity one it drops the record, with the note that the key is shared and it is not cut off. Team › `m` marks an older machine's entry as yours. Older dop builds drop the records when they save the vault. | v1.22 |
+| TUI | Pending-claim banner | `a` from the main menu opens the inline approver when a claim or lease request is live; with only answered admin invites pending it jumps to Team › Pending. | v1.7 |
 | TUI | Settings `f` toggle | Toggles AllowFileKeys; TUI prefs stored in `tui-prefs.yaml`. | v1.9 |
 | TUI | Rotate value stdin flow | Masked input in TUI → `--value-stdin` to CLI → never on argv. | v1.13.0-rc16 |
 | Audit log | Append-only JSONL | `<Logs>/audit.jsonl`, mode 0600, atomic via POSIX O_APPEND. | v1.0 |

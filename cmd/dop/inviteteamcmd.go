@@ -298,6 +298,12 @@ func completeInvite(client *admin.Client, paths *config.Paths,
 		AddedAt:       time.Now().UTC().Truncate(time.Second),
 		Note:          "joined via invite " + inv.InviteID[:8],
 	}
+	// Another machine of the inviting admin: record it under them
+	// (dop-c6l.5). A teammate's machine is theirs, not ours.
+	if inv.Kind != "team_member" {
+		v.PutMachine(key, vault.Machine{Owner: v.MachineOwner(inv.CreatedByPub), Hostname: resp.Host,
+			JoinedAt: time.Now().UTC().Truncate(time.Second), Admin: key, Ed25519Pubkey: resp.Ed25519Pubkey, Invite: inv.InviteID})
+	}
 	if err := saveVaultViaDaemon(client, paths, vp, v); err != nil {
 		fmt.Fprintf(os.Stderr, "dop team invite: save vault: %v\n", err)
 		return 1

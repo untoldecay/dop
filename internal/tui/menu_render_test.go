@@ -1,6 +1,6 @@
-// v1.13.0-rc19 — render snapshot for the hierarchical menu. Verifies
-// the shape (6 primaries at top, correct per-group children, right
-// footer legend) without needing a terminal.
+// Render snapshot for the admin menu: six primaries (four object hubs,
+// Vault, More), the sub-menus left, the footer legend — without a
+// terminal. hub_test.go drives the real menu.
 
 package tui
 
@@ -19,25 +19,22 @@ func newTestRootForMenu() *rootModel {
 	m.install = installAdmin
 	m.session = sessionUnlocked
 	// rebuildMenu reads m.paths etc; we skip that and populate groups
-	// manually to match what rebuildMenu would emit.
+	// manually to match what rebuildMenu would emit (hub_test.go checks
+	// the real one).
 	m.groups = []menuGroup{
-		{label: "Add", hint: "register a service, grant, or team member", key: "1", items: []menuItem{
-			{label: "Integration", hint: "add a service + upstream tokens"},
-			{label: "Grant", hint: "map a grant to an integration/token"},
-			{label: "Device", hint: "invite another machine of yours"},
-			{label: "Team member", hint: "invite another admin"},
-			{label: "Team member by key", hint: "add an admin with their public keys"},
+		{label: "Integrations", hint: "services, credentials, grants", key: "1"},
+		{label: "Agents", hint: "identities and their bearers", key: "2"},
+		{label: "Devices", hint: "paired phones and your machines", key: "3"},
+		{label: "Team", hint: "admins and pending invites", key: "4"},
+		{label: "Vault", hint: "status, pull, push, doctor", key: "5", items: []menuItem{
+			{label: "Status", hint: "session + vault state"},
+			{label: "Pull", hint: "git pull"},
+			{label: "Push", hint: "git add/commit/push"},
+			{label: "Doctor", hint: "health check"},
 		}},
-		{label: "Issue", hint: "hand a bearer to an agent", key: "2"},
-		{label: "List", hint: "browse integrations, grants, bearers, team", key: "3", items: []menuItem{
-			{label: "Integrations", hint: "all services + their tokens"},
-			{label: "Grants", hint: "named bindings"},
-			{label: "Bearers", hint: "active issued tokens"},
-			{label: "Team", hint: "all admins"},
+		{label: "More", hint: "settings, update, logout, uninstall", key: "M", items: []menuItem{
+			{label: "Settings"}, {label: "Update"}, {label: "Logout"}, {label: "Uninstall"}, {label: "Quit"},
 		}},
-		{label: "Remove", hint: "revoke a bearer, drop a grant, retire a service", key: "4"},
-		{label: "Vault", hint: "status · pull · push · doctor", key: "5"},
-		{label: "More", hint: "settings · logout · uninstall · quit", key: "M"},
 	}
 	return m
 }
@@ -45,7 +42,7 @@ func newTestRootForMenu() *rootModel {
 func TestMenuTopLevel_HasSixPrimaries(t *testing.T) {
 	m := newTestRootForMenu()
 	out := m.viewMenu()
-	for _, want := range []string{"Add", "Issue", "List", "Remove", "Vault", "More"} {
+	for _, want := range []string{"Integrations", "Agents", "Devices", "Team", "Vault", "More"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("top-level menu missing %q\n--- got ---\n%s", want, out)
 		}
@@ -60,37 +57,29 @@ func TestMenuTopLevel_HasSixPrimaries(t *testing.T) {
 	}
 }
 
-func TestMenuSubgroup_Add_ShowsFiveLeaves(t *testing.T) {
+func TestMenuSubgroup_Vault_ShowsFourLeaves(t *testing.T) {
 	m := newTestRootForMenu()
-	m.inGroup = 0 // Add
+	m.inGroup = 4 // Vault
 	out := m.viewMenu()
-	for _, want := range []string{
-		"Add",      // breadcrumb
-		"esc back", // footer
-		"Integration",
-		"Grant",
-		"Device",
-		"Team member",
-		"Team member by key",
-	} {
+	for _, want := range []string{"Vault", "esc back", "Status", "Pull", "Push", "Doctor"} {
 		if !strings.Contains(out, want) {
-			t.Errorf("Add submenu missing %q\n--- got ---\n%s", want, out)
-		}
-	}
-}
-
-func TestMenuSubgroup_List_ShowsFourLeaves(t *testing.T) {
-	m := newTestRootForMenu()
-	m.inGroup = 2 // List
-	out := m.viewMenu()
-	for _, want := range []string{"Integrations", "Grants", "Bearers", "Team"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("List submenu missing %q\n--- got ---\n%s", want, out)
+			t.Errorf("Vault submenu missing %q\n--- got ---\n%s", want, out)
 		}
 	}
 	m.help = true
 	if out := m.viewMenu(); !strings.Contains(ansi.Strip(out), "1–4") || !strings.Contains(ansi.Strip(out), "? close") {
-		t.Errorf("List submenu help should list `1–4 jump` and `? close`:\n%s", out)
+		t.Errorf("Vault submenu help should list `1–4 jump` and `? close`:\n%s", out)
+	}
+}
+
+func TestMenuSubgroup_More_ShowsFiveLeaves(t *testing.T) {
+	m := newTestRootForMenu()
+	m.inGroup = 5 // More
+	out := m.viewMenu()
+	for _, want := range []string{"More", "Settings", "Update", "Logout", "Uninstall", "Quit"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("More submenu missing %q\n--- got ---\n%s", want, out)
+		}
 	}
 }
 

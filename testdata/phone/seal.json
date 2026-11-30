@@ -1,0 +1,42 @@
+{
+  "comment": "PROTOCOL §3. Private keys are raw 32-byte scalars (CryptoKit rawRepresentation). salt = ephemeral_pub ‖ recipient_pub. plaintext is the exact sealed bytes: the signed-card wrapper {card, admin_pub, sig} from card.json (card is that card, parsed, for reading); envelope.ct = AES-256-GCM ciphertext ‖ tag.",
+  "recipient_priv": "x+0eApDAk7q2s1h4DGzsrZk02PYQOOF743WaSfT7gJU=",
+  "recipient_pub": "BALUKGqQXzi/sY1V95X/Bw6yvTXmCK5FrMY5Qfhff6fxjqCMMSz7Pch5hdFm9tZAT3LktYLfv8ghCxKWG1hsr8E=",
+  "ephemeral_priv": "tjq0R65lM6Ted89dvftMdJOL6fzpvan+ZmPVt5rJmVk=",
+  "ephemeral_pub": "BEEhDi7gVpuifKZbRdMwI2Eiru0lJZpYjt1vJyTImNPj/4PlMc67SRFGCVoYm2qaA4sNRhVp8QfsVN6zKH6eAPY=",
+  "shared": "8MlJ9qa1C/K8FFAQvgDOnCLJhzESr6yXZhVQRk4BBLg=",
+  "salt": "BEEhDi7gVpuifKZbRdMwI2Eiru0lJZpYjt1vJyTImNPj/4PlMc67SRFGCVoYm2qaA4sNRhVp8QfsVN6zKH6eAPYEAtQoapBfOL+xjVX3lf8HDrK9NeYIrkWsxjlB+F9/p/GOoIwxLPs9yHmF0Wb21kBPcuS1gt+/yCELEpYbWGyvwQ==",
+  "info": "dop-phone-seal-v1",
+  "key": "IzRg6abZ31T7SqMiJlTihmqO7j33zW3SGAu/FcInBBo=",
+  "aad": "dop-phone-seal-v1",
+  "nonce": "wSdWAMm2XB/otWAg",
+  "plaintext": "{\"card\":\"eyJ2IjoxLCJyZXF1ZXN0X2lkIjoibGVhc2U6M2Y5YzJhMWIiLCJraW5kIjoibGVhc2UiLCJ0aXRsZSI6IkxlYXNlIHJlcXVlc3QiLCJzdWJqZWN0Ijoibm90aW9uLXN5bmMiLCJ3aG8iOiJPdXRncmV5LVZQUy1PcGVyYXRvciAoc2lnbmVkIGJ5IGl0cyBhZ2VudCBrZXkpIiwid2hlcmUiOiJvdXRncmV5LXZwcyIsInRvdWNoZXMiOiJub3Rpb24tcm8sIGJvaWxlci1ydyIsImVmZmVjdCI6Ik91dGdyZXktVlBTLU9wZXJhdG9yIGdldHMgYSBzaG9ydC1saXZlZCBiZWFyZXIgd2l0aCB0aGUgZ3JhbnRzIG9mIG5vdGlvbi1zeW5jLiIsIm9wdGlvbnMiOlsiMTBtIiwiMzBtIiwiMWgiXSwiZGVmYXVsdCI6IjEwbSIsInJpc2siOiJyb3V0aW5lIiwibm9uY2UiOiJ6QUhmOVdQQ0FGclplUXF3cm5rVDFnPT0iLCJpc3N1ZWRfYXQiOiIyMDI2LTExLTI5VDE0OjAzOjAwWiIsImV4cGlyZXNfYXQiOiIyMDI2LTExLTI5VDE0OjE4OjAwWiIsInZhdWx0IjoiY2FtaWxsZS1tYWluIn0=\",\"admin_pub\":\"V1SgbzAYo8QDHONd5oD/opQMxeXHioyoPwk/xzV9M9g=\",\"sig\":\"wih8yeiBPdECG6T0zjgkrA6eWJRDhsSksxAqKmAoCel7SYTS3Y0gbOQf0/y0HFgXTgfU6K7QVS8Ji1KOT41ZCQ==\"}",
+  "card": {
+    "v": 1,
+    "request_id": "lease:3f9c2a1b",
+    "kind": "lease",
+    "title": "Lease request",
+    "subject": "notion-sync",
+    "who": "Outgrey-VPS-Operator (signed by its agent key)",
+    "where": "outgrey-vps",
+    "touches": "notion-ro, boiler-rw",
+    "effect": "Outgrey-VPS-Operator gets a short-lived bearer with the grants of notion-sync.",
+    "options": [
+      "10m",
+      "30m",
+      "1h"
+    ],
+    "default": "10m",
+    "risk": "routine",
+    "nonce": "zAHf9WPCAFrZeQqwrnkT1g==",
+    "issued_at": "2026-11-29T14:03:00Z",
+    "expires_at": "2026-11-29T14:18:00Z",
+    "vault": "camille-main"
+  },
+  "envelope": {
+    "v": 1,
+    "epk": "BEEhDi7gVpuifKZbRdMwI2Eiru0lJZpYjt1vJyTImNPj/4PlMc67SRFGCVoYm2qaA4sNRhVp8QfsVN6zKH6eAPY=",
+    "nonce": "wSdWAMm2XB/otWAg",
+    "ct": "Mwlu+78HE8hfmOZZE7OtEyq5Gzxr3zOmMcDYQ8KRgNmQMgBnu0ONVA6/eO73RCX+wp+0nM3GkG5w1qxcRaEyUyCLvDq1nnKiI3SzmjTFyn7Mx88YyNCGQ2BWnuE5uTIkaPKDdywRX/aEuA6y2T7rZlbhXa0u6VLUM53bs8UmDURoVs0Wj+S3hxZ2W/J+XceS/X8xDOdeExK9v6ubKQ0WiYv3rNqk/1giGHfRsd3njxs75YzVqxuixaBwkNdbCTRbyNkYWi7Hd7KpEzrcbwckk7tNc5IMqwlIb4RmWMzOYXg/5UW4OYzj+PLOl5jTTudF6SMGQlxXVuEucLpV1+Ns/2iebkbVbcs1QeCq8NqTGW6ytycoy2C2kuZ84nBtU6l/tXfeboLnNuSE7SXTz+RM15Kvw0r7F8vliJgI5s0nVwru8+aAOaIxRhocCajS/edEBUnUQxCvaNmyvcTUfuSqP+mRxvpEEwMs6ou4fZgqWA+kU3aX9eDhDG4/cU80nttfaHtHSyUaI8n6au1TsVKsWbWUVImLXr/e5oeKxLfGBO6mMpYUyfqd3FGu3f3RoKqx0RqYNyUe8TT+A587OxyJVdcFcBT6Hnm2RkdmY6T8X0vEaaXe9pFY77b0IZA5spgcGqrMs+R3+v6kosmcuJuW1wnGvDxpprqafE1zpQjO3G8z53tlPz2lCX348kqRC/JsjF88r+eWL3feU1E/IvagO5o7eRkihKgil4NnQyIBaRSU63B9A4sw5FFpBbORtRzQHwkYvqMG8gLofGk18ak1abSqydMr0fgwKEM90KiSocvoXXDdxATBYhf81YLXG8nz68d4roKWNZKujd4tmJyF1RSdqZkFV2z+NULYEGKMJjGxw12a3wMG382dL+dGPTcKAH/6pPQt6jALicP/+QzsYo1ueXzBHIcHjkBuvu9zJA9nqXvTzj7nDOuKuEDEj6QiURf96lSDob/nfZQ4oV/SC5oHBI3/enLCFEGQvc0vjt6HKzwbtCvslIF1+e8RsaMtDUklRmluy4vUqovE/9zACgQSW1CimrYhcM+vPK0CBUPTAdtkK/wRz098szaMb71+NdDbIj90n2CEwo+blQc+yZzICeJWudE="
+  }
+}

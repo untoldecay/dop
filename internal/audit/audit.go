@@ -99,6 +99,13 @@ const (
 	EventPrintApprovalRequested = "print_approval_requested"
 	EventPrintApprovalGranted   = "print_approval_granted"
 	EventPrintApprovalDenied    = "print_approval_denied"
+	// dop-cd4.1 — phone approver. Extra carries device_id, and for
+	// decisions method + result; never a token, a key or card content
+	// beyond the subject.
+	EventPhonePaired    = "phone_paired"
+	EventPhoneRemoved   = "phone_removed"
+	EventPhoneForwarded = "phone_forwarded"
+	EventPhoneDecision  = "phone_decision"
 )
 
 // Event is one line in the log.

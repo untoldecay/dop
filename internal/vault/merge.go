@@ -25,6 +25,8 @@
 
 package vault
 
+import "time"
+
 // Result of a three-way merge.
 type MergeResult struct {
 	Merged    *Vault
@@ -136,6 +138,45 @@ func Merge(base, local, remote *Vault) MergeResult {
 			"admins",
 			&summary.AddedAdmins,
 			&summary.RemovedAdmins,
+		)
+		conflicts = append(conflicts, conf...)
+	}
+
+	// --- Phones ---
+	if len(base.Phones)+len(local.Phones)+len(remote.Phones) > 0 {
+		out.Phones = map[string]Phone{}
+		var added, removed []string
+		conf := mergeMap(
+			toGeneric(base.Phones),
+			toGeneric(local.Phones),
+			toGeneric(remote.Phones),
+			out.Phones,
+			func(a, b Phone) bool {
+				return a.Name == b.Name && a.SigningPub == b.SigningPub && a.AgreementPub == b.AgreementPub &&
+					a.RelayURL == b.RelayURL && a.InboxToken == b.InboxToken && a.PairedAt.Equal(b.PairedAt) && a.PairedBy == b.PairedBy
+			},
+			func(v Phone) string { return v.Name },
+			"phones",
+			&added,
+			&removed,
+		)
+		conflicts = append(conflicts, conf...)
+	}
+
+	// --- Machines ---
+	if len(base.Machines)+len(local.Machines)+len(remote.Machines) > 0 {
+		out.Machines = map[string]Machine{}
+		var added, removed []string
+		conf := mergeMap(
+			toGeneric(base.Machines),
+			toGeneric(local.Machines),
+			toGeneric(remote.Machines),
+			out.Machines,
+			func(a, b Machine) bool { return a.Equal(b) },
+			func(v Machine) string { return v.Hostname },
+			"machines",
+			&added,
+			&removed,
 		)
 		conflicts = append(conflicts, conf...)
 	}
@@ -403,4 +444,11 @@ func summarizeCap(c Capability) string {
 		s += " (" + c.Status + ")"
 	}
 	return s
+}
+
+// Equal compares two machine records (JoinedAt by instant).
+func (m Machine) Equal(o Machine) bool {
+	at, oat := m.JoinedAt, o.JoinedAt
+	m.JoinedAt, o.JoinedAt = time.Time{}, time.Time{}
+	return m == o && at.Equal(oat)
 }

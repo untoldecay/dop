@@ -1,0 +1,19 @@
+{
+  "comment": "PROTOCOL §4. message = the seven lines joined with \\n (no trailing newline); decision.signature = ECDSA P-256 SHA-256 DER, b64. message_sha256 is hex, for debugging.",
+  "signing_priv": "zF7M1Uav+FQeTI44ScdvFrJj4hjPdY/i8bhp5E1PMaY=",
+  "signing_pub": "BKrqXuXdIWWTlhNxEki6+/BcNZQU5GpcBXeb/fY/U50UUu/O4Cmjlz/rZyA3CpcnWdaYjSjkJGG2KPAFsm3AjMY=",
+  "device_id": "80408eb9b83dbc46",
+  "message": "dop-phone-decision-v1\nlease:3f9c2a1b\nzAHf9WPCAFrZeQqwrnkT1g==\napprove\n30m\n80408eb9b83dbc46\n2026-11-29T14:05:12Z",
+  "message_sha256": "7291ccd0f3cc2810c7b1e06965e1921d36e38993b751532d3e0e4daf0e0ee6b2",
+  "decision": {
+    "v": 1,
+    "request_id": "lease:3f9c2a1b",
+    "nonce": "zAHf9WPCAFrZeQqwrnkT1g==",
+    "decision": "approve",
+    "choice": "30m",
+    "device_id": "80408eb9b83dbc46",
+    "decided_at": "2026-11-29T14:05:12Z",
+    "method": "biometry",
+    "signature": "MEUCIQCizT0R5hEgGF7BPvI/zWAoxS/QNDbcyuNCcoPotz0qVAIgDdyerCtBvVNERx7JUM9C/RuRqlWqRBMRmkUYkGM+ziU="
+  }
+}

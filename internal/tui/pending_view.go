@@ -209,7 +209,7 @@ func (v *pendingView) run(reject bool) tea.Cmd {
 }
 
 // runPendingRow approves (passphrase on stdin) or rejects one claim or
-// lease request. Shared by the banner picker and Bearers › Pending.
+// lease request. Shared by the banner picker and Agents › Pending.
 // lease is the picked duration, used for lease rows only.
 func runPendingRow(row pendingRow, reject bool, pass, lease string) tea.Cmd {
 	return func() tea.Msg {

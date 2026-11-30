@@ -19,174 +19,9 @@ import (
 
 	"github.com/fray/dop/internal/admin"
 	"github.com/fray/dop/internal/admininvite"
-	"github.com/fray/dop/internal/capability"
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/vault"
 )
-
-// ---------- Revoke token ----------
-
-type revokeView struct {
-	wiz
-	client *admin.Client
-	paths  *config.Paths
-
-	step    int // 0 = list, 1 = confirm, 2 = running, 3 = done
-	loaded  bool
-	loadErr string
-	items   []revokeItem
-	cursor  int
-	err     string
-	flash   string
-	done    bool
-}
-
-type revokeItem struct {
-	subject string
-	status  string
-	capID   string
-}
-
-func newRevokeView(c *admin.Client, p *config.Paths) *revokeView {
-	return &revokeView{client: c, paths: p}
-}
-func (v *revokeView) Init() tea.Cmd { return v.load }
-func (v *revokeView) Done() bool    { return v.done }
-func (v *revokeView) Flash() string { return v.flash }
-
-type revokeLoadedMsg struct {
-	items []revokeItem
-	err   string
-}
-type revokeResultMsg struct{ err string }
-
-func (v *revokeView) load() tea.Msg {
-	vlt, _, err := loadVaultForListing(v.client, v.paths)
-	if err != nil {
-		if errors.Is(err, vault.ErrNotAttached) {
-			return revokeLoadedMsg{err: renderNoVault("bearers")}
-		}
-		if errors.Is(err, vault.ErrSessionEnded) {
-			return revokeLoadedMsg{err: renderSessionEnded()}
-		}
-		return revokeLoadedMsg{err: err.Error()}
-	}
-	items := []revokeItem{}
-	for id, c := range vlt.Capabilities {
-		if c.Status == capability.RecordStatusActive {
-			items = append(items, revokeItem{subject: c.Subject, status: c.Status, capID: id})
-		}
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].subject < items[j].subject })
-	return revokeLoadedMsg{items: items}
-}
-
-func (v *revokeView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if ok, cmd := v.wizMsg(msg, false); ok {
-		return v, cmd
-	}
-	switch mm := msg.(type) {
-	case revokeLoadedMsg:
-		v.loaded = true
-		v.items = mm.items
-		v.loadErr = mm.err
-	case revokeResultMsg:
-		if mm.err != "" {
-			v.err = "Revoke failed: " + firstLine(mm.err)
-			v.step = 1
-			return v, nil
-		}
-		v.flash = "Bearer revoked"
-		v.step = 3
-	case tea.KeyMsg:
-		k := mm.String()
-		switch {
-		case k == "ctrl+c", v.step == 3:
-			v.done = true
-			return v, nil
-		case !v.loaded, v.step == 2:
-			return v, nil
-		case k == "esc" && v.step == 1:
-			v.step, v.err = 0, ""
-			return v, nil
-		case k == "esc":
-			v.done = true
-			return v, nil
-		}
-		switch v.step {
-		case 0:
-			switch k {
-			case "up", "k":
-				stepCursor(&v.cursor, len(v.items), -1)
-			case "down", "j":
-				stepCursor(&v.cursor, len(v.items), 1)
-			case "enter":
-				if len(v.items) > 0 {
-					v.step = 1
-				}
-			}
-		case 1:
-			switch k {
-			case "y", "Y", "enter":
-				if cmd := v.locked(mm, &v.err); cmd != nil {
-					return v, cmd
-				}
-				v.step = 2
-				return v, tea.Batch(v.spinStart(), v.doRevoke())
-			case "n", "N":
-				v.step = 0
-			}
-		}
-	}
-	return v, nil
-}
-
-func (v *revokeView) doRevoke() tea.Cmd {
-	// v1.13 — pass the cap-id prefix (unambiguous). The CLI's
-	// `token revoke` accepts subject OR cap/lookup prefix, so the
-	// TUI picks whichever form it has handy — in this view the
-	// capID is the stable identifier even when subjects collide.
-	target := v.items[v.cursor].capID[:12]
-	return func() tea.Msg {
-		self, _ := os.Executable()
-		cmd := exec.Command(self, "token", "revoke", target)
-		cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		if err := cmd.Run(); err != nil {
-			return revokeResultMsg{err: strings.TrimSpace(stderr.String())}
-		}
-		return revokeResultMsg{}
-	}
-}
-
-func (v *revokeView) View() string {
-	const title = "Revoke bearer"
-	switch {
-	case !v.loaded:
-		return v.notice(title, "  loading…")
-	case v.loadErr != "":
-		return v.notice(title, v.loadErr)
-	case len(v.items) == 0:
-		return v.notice(title, mutedSt.Render("  No active bearers. Issue one from the menu: Issue."))
-	}
-	it := v.items[v.cursor]
-	switch v.step {
-	case 0:
-		var opts [][2]string
-		for _, it := range v.items {
-			opts = append(opts, [2]string{ansi.Truncate(it.subject, 40, "…"), it.capID[:8]})
-		}
-		return v.pick(title, fmt.Sprintf("%d active", len(v.items)), opts, v.cursor, it.subject, "", pickKeys("revoke"))
-	case 1:
-		body := append(strings.Split(strings.TrimRight(kv([2]string{"bearer", it.subject}, [2]string{"id", it.capID[:8]}), "\n"), "\n"),
-			"", mutedSt.Render("  The bundle is deleted and its generation bumped."))
-		return v.confirmScreen("Revoke "+ansi.Truncate(it.subject, 50, "…")+"?", body, "revoke", v.err)
-	case 2:
-		return v.running(title, "Revoking "+it.subject)
-	}
-	return v.doneScreen("Bearer revoked", [][2]string{{"bearer", it.subject}}, "", "")
-}
 
 // ---------- Team member by key ----------
 
@@ -374,13 +209,27 @@ type teamListView struct {
 	pendingApproveID string
 	pass             textinput.Model
 
+	// m on a member row: mark that entry as one of this admin's
+	// machines (dop-c6l.5). mine holds the entries already marked.
+	myPub   string
+	mine    map[string]bool
+	runLine string // the running screen's line
+	// run marks the entry; tests swap it.
+	run func(stdin string, args ...string) (string, string)
+
 	done bool
+
+	// Team hub: Invite member / Add by key above the list.
+	head hubHead
 }
 
 func newTeamListView(c *admin.Client, p *config.Paths) *teamListView {
-	return &teamListView{client: c, paths: p, pass: newFormInput(true)}
+	return &teamListView{client: c, paths: p, pass: newFormInput(true), run: runDop}
 }
-func (v *teamListView) Init() tea.Cmd { return v.load }
+
+func (v *teamListView) takeOpen() func(*rootModel) (tea.Model, tea.Cmd) { return v.head.takeOpen() }
+func (v *teamListView) SetFlash(f string)                               { v.actionFlash = f }
+func (v *teamListView) Init() tea.Cmd                                   { return v.load }
 
 func (v *teamListView) Reload() tea.Cmd {
 	if v.mode != teamModeList { // forms and actions are left alone
@@ -393,7 +242,13 @@ func (v *teamListView) Done() bool { return v.done }
 type teamListLoadedMsg struct {
 	admins  map[string]vault.Admin
 	pending []admininvite.Invite
+	myPub   string
+	mine    map[string]bool
 	err     string
+}
+
+type teamMarkDoneMsg struct {
+	name, err string
 }
 
 type teamCancelDoneMsg struct {
@@ -423,7 +278,18 @@ func (v *teamListView) load() tea.Msg {
 			return pending[i].CreatedAt.After(pending[j].CreatedAt)
 		})
 	}
-	return teamListLoadedMsg{admins: vlt.Admins, pending: pending}
+	msg := teamListLoadedMsg{admins: vlt.Admins, pending: pending, mine: map[string]bool{}}
+	if v.client != nil {
+		if st, err := v.client.Status(); err == nil && st.AdminPubkey != "" {
+			msg.myPub = st.AdminPubkey
+			for _, n := range vlt.MachinesOf(st.AdminPubkey) {
+				if a := vlt.Machines[n].Admin; a != "" {
+					msg.mine[a] = true
+				}
+			}
+		}
+	}
+	return msg
 }
 
 func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -436,6 +302,7 @@ func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.admins = mm.admins
 		v.loadErr = mm.err
 		v.pending = mm.pending
+		v.myPub, v.mine = mm.myPub, mm.mine
 		v.names = v.names[:0]
 		for n := range v.admins {
 			v.names = append(v.names, n)
@@ -451,6 +318,14 @@ func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.actionFlash = "Invite deleted"
 		// Reload so the pending list reflects the deletion.
 		v.loaded = false
+		return v, v.load
+	case teamMarkDoneMsg:
+		v.mode = teamModeList
+		if mm.err != "" {
+			v.actionErr = "Mark failed: " + firstLine(mm.err)
+			return v, nil
+		}
+		v.actionFlash = "Marked " + mm.name + " as one of your machines: it is listed under Devices."
 		return v, v.load
 	case teamApproveDoneMsg:
 		if mm.err != "" {
@@ -480,7 +355,7 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if cmd := v.locked(mm, &v.actionErr); cmd != nil {
 				return v, cmd
 			}
-			v.mode = teamModeRunning
+			v.mode, v.runLine = teamModeRunning, "Deleting invite "+v.invite(v.pendingDeleteID).Name
 			return v, tea.Batch(v.spinStart(), v.cancelInvite(v.pendingDeleteID))
 		case "n", "esc":
 			v.mode = teamModeList
@@ -516,9 +391,25 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return v, v.load
 	}
 	// list mode
+	if v.head.key(mm.String(), &v.cursor, v.rowCount()) {
+		return v, nil
+	}
 	switch mm.String() {
 	case "esc", "q", "ctrl+c", "backspace":
 		v.done = true
+	case "r":
+		// Remove a member: the rotation checklist, then the removal.
+		if v.tab == teamTabMembers && v.cursor < len(v.names) {
+			name := v.names[v.cursor]
+			v.head.openFlow(func(m *rootModel) (tea.Model, tea.Cmd) {
+				m.child = newTeamRemoveViewFor(m.adminClient, m.paths, name)
+				return m, m.child.Init()
+			})
+		}
+	case "m":
+		if v.tab == teamTabMembers && v.cursor < len(v.names) {
+			return v.markMine(mm, v.names[v.cursor])
+		}
 	case "tab":
 		v.tab = (v.tab + 1) % 2
 		v.cursor = 0
@@ -546,6 +437,28 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return v, nil
+}
+
+// markMine records entry as one of this admin's machines, for a
+// machine that joined before machine records existed.
+func (v *teamListView) markMine(mm tea.KeyMsg, entry string) (tea.Model, tea.Cmd) {
+	switch {
+	case v.myPub != "" && strings.EqualFold(v.admins[entry].Ed25519Pubkey, v.myPub):
+		v.actionErr = entry + " is your own entry: this machine is listed under Devices already."
+		return v, nil
+	case v.mine[entry]:
+		v.actionErr = entry + " is already one of your machines (Devices)."
+		return v, nil
+	}
+	if cmd := v.locked(mm, &v.actionErr); cmd != nil {
+		return v, cmd
+	}
+	v.mode, v.runLine = teamModeRunning, "Marking "+entry+" as one of your machines"
+	run := v.run
+	return v, tea.Batch(v.spinStart(), func() tea.Msg {
+		_, err := run("", "team", "__machine", "mine", entry)
+		return teamMarkDoneMsg{name: entry, err: err}
+	})
 }
 
 func (v *teamListView) rowCount() int {
@@ -612,7 +525,9 @@ func (v *teamListView) invite(id string) admininvite.Invite {
 }
 
 var (
-	teamMemberKeys  = keyMap{short: []key.Binding{hint("tab", "pending"), keyBack}, full: [][]key.Binding{{hint("tab", "switch tab"), keyBack}, {keyMove}}}
+	teamMemberKeys = keyMap{short: []key.Binding{hint("r", "remove"), hint("m", "mine"), hint("tab", "pending"), keyBack},
+		full:  [][]key.Binding{{hint("r", "remove (rotation checklist)"), hint("m", "mark as one of my machines"), hint("tab", "switch tab"), keyBack}, {keyMove, hint("enter", "run a + row")}},
+		notes: []string{"m: a machine of yours that joined with its own identity before dop recorded machines; it then shows under Devices."}}
 	teamPendingKeys = keyMap{short: []key.Binding{hint("tab", "members"), keyBack},
 		full: [][]key.Binding{{hint("a", "approve"), hint("d", "delete"), hint("tab", "switch tab"), keyBack}, {keyMove}}}
 )
@@ -633,7 +548,7 @@ func (v *teamListView) View() string {
 		body = append(body, "", mutedSt.Render("  The invite file and its identity blob leave the vault."))
 		return v.confirmScreen("Delete invite "+inv.Name+"?", body, "delete", v.actionErr)
 	case teamModeRunning:
-		return v.running("Team", "Deleting invite "+v.invite(v.pendingDeleteID).Name)
+		return v.running("Team", v.runLine)
 	case teamModeApprovePass:
 		return v.screen("Approve "+inv.Name, "", "Approval passphrase", []string{inputRow(&v.pass)}, "", v.actionErr, "", wizKeys("approve"))
 	case teamModeApproveRun:
@@ -644,14 +559,21 @@ func (v *teamListView) View() string {
 	km := teamMemberKeys
 	st := status{err: v.actionErr, flash: v.actionFlash}
 	var body []string
+	cursor := v.head.listCursor(v.cursor)
 	if v.tab == teamTabMembers {
 		if len(v.names) == 0 {
-			body = []string{mutedSt.Render("  No team members yet. Add one from the menu: Add › Team member.")}
+			body = []string{mutedSt.Render("  No team members yet.")}
 		} else {
 			body = []string{"  " + mutedSt.Render(padTrunc("name", nameColW)+"  note")}
 			for i, n := range v.names {
 				note := v.admins[n].Note
-				if i == v.cursor {
+				switch {
+				case v.mine[n]:
+					note = strings.TrimSuffix("your machine · "+note, " · ")
+				case v.myPub != "" && strings.EqualFold(v.admins[n].Ed25519Pubkey, v.myPub):
+					note = strings.TrimSuffix("you · this machine · "+note, " · ")
+				}
+				if i == cursor {
 					body = append(body, focusSt.Render("› "+padTrunc(n, nameColW)+"  "+note))
 				} else {
 					body = append(body, "  "+bodySt.Render(padTrunc(n, nameColW))+"  "+mutedSt.Render(note))
@@ -660,10 +582,13 @@ func (v *teamListView) View() string {
 			a := v.admins[v.names[v.cursor]]
 			st.setHint("age " + midTrunc(a.AgeRecipient, 24) + " · ed25519 " + midTrunc(a.Ed25519Pubkey, 24))
 		}
+		if len(v.names) == 0 || cursor < 0 {
+			km.short = km.short[2:] // nothing to remove or mark
+		}
 	} else {
 		km = teamPendingKeys
 		if len(v.pending) == 0 {
-			body = []string{mutedSt.Render("  No pending invites. Open one from the menu: Add › Device or Team member.")}
+			body = []string{mutedSt.Render("  No pending invites. Invite member above, or Add machine under Devices.")}
 			km.short = km.short[2:]
 		} else {
 			body = []string{"  " + mutedSt.Render(padTrunc("label", 24)+"  "+padTrunc("kind", 12)+"  expires")}
@@ -673,7 +598,7 @@ func (v *teamListView) View() string {
 				if _, err := admininvite.ReadResponse(v.paths, inv.InviteID); err == nil && !inv.ShareIdentity {
 					left += "  ✓ ready"
 				}
-				if i == v.cursor {
+				if i == cursor {
 					body = append(body, focusSt.Render("› "+cells+"  "+left))
 				} else {
 					body = append(body, "  "+bodySt.Render(cells)+"  "+mutedSt.Render(left))
@@ -682,6 +607,10 @@ func (v *teamListView) View() string {
 			st.setHint("invite " + midTrunc(v.pending[v.cursor].InviteID, 16))
 		}
 	}
+	if cursor < 0 {
+		st.hint = ""
+	}
+	body = append(v.head.lines(&st), body...)
 	body = km.overlay(body, v.width, frameRows(v.height), v.help)
 	return frame(v.width, v.height, "Team", tabs, "", body, st.String(), km.footerLine(v.width, v.help))
 }
@@ -727,10 +656,18 @@ type teamRemoveView struct {
 	flash     string
 	done      bool
 	checklist []string
+	// target: opened from a Team row for this member — the checklist
+	// shows first, and esc from it leaves (no picker).
+	target string
 }
 
 func newTeamRemoveView(c *admin.Client, p *config.Paths) *teamRemoveView {
 	return &teamRemoveView{client: c, paths: p}
+}
+
+// newTeamRemoveViewFor removes one member: straight to its rotation checklist.
+func newTeamRemoveViewFor(c *admin.Client, p *config.Paths, name string) *teamRemoveView {
+	return &teamRemoveView{client: c, paths: p, target: name}
 }
 func (v *teamRemoveView) Init() tea.Cmd { return v.load }
 func (v *teamRemoveView) Done() bool    { return v.done }
@@ -783,6 +720,13 @@ func (v *teamRemoveView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.notes = mm.notes
 		v.checklist = mm.checklist
 		v.loadErr = mm.err
+		if v.target != "" {
+			if i := sort.SearchStrings(v.names, v.target); i < len(v.names) && v.names[i] == v.target {
+				v.cursor, v.step = i, 1
+			} else if mm.err == "" {
+				v.loadErr = mutedSt.Render("  " + v.target + " is no longer a team member.")
+			}
+		}
 	case teamRemoveResultMsg:
 		if mm.err != "" {
 			v.err = "Remove failed: " + firstLine(mm.err)
@@ -798,6 +742,9 @@ func (v *teamRemoveView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			v.done = true
 			return v, nil
 		case !v.loaded, v.step == 2:
+			return v, nil
+		case (k == "esc" || k == "n" || k == "N") && v.step == 1 && v.target != "":
+			v.done = true
 			return v, nil
 		case k == "esc" && v.step == 1:
 			v.step, v.err = 0, ""
@@ -857,7 +804,7 @@ func (v *teamRemoveView) View() string {
 	case v.loadErr != "":
 		return v.notice(title, v.loadErr)
 	case len(v.names) == 0:
-		return v.notice(title, mutedSt.Render("  No team members yet. Add one from the menu: Add › Team member."))
+		return v.notice(title, mutedSt.Render("  No team members yet."))
 	}
 	name := v.names[v.cursor]
 	switch v.step {
@@ -884,4 +831,26 @@ func (v *teamRemoveView) View() string {
 		return v.running(title, "Removing "+name)
 	}
 	return v.doneScreen("Team member removed", [][2]string{{"member", name}}, "Rotate their credentials at the source services.", "")
+}
+
+// teamReadyCount is the admin invites answered and waiting for this
+// admin's approval (the root banner counts them with the claims).
+func teamReadyCount(paths *config.Paths) int {
+	if paths == nil {
+		return 0
+	}
+	invs, err := admininvite.ListInvites(paths)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, inv := range invs {
+		if inv.ShareIdentity || !inv.ExpiresAt.After(timeNow()) {
+			continue
+		}
+		if _, err := admininvite.ReadResponse(paths, inv.InviteID); err == nil {
+			n++
+		}
+	}
+	return n
 }

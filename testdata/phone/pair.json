@@ -1,0 +1,23 @@
+{
+  "comment": "PROTOCOL §5. message = the seven lines joined with \\n; mac = HMAC-SHA256(pair_secret raw bytes, message); response.signature = ECDSA P-256 SHA-256 DER over message by the signing key.",
+  "pair_id": "08e3a1fcbeb23b9b15368dee4a47fa6a",
+  "pair_secret": "B+DZtY6mpqLuPZ360fPs4KgMNFsUafD39Ay0lzWkS+o=",
+  "pair_secret_b64url": "B-DZtY6mpqLuPZ360fPs4KgMNFsUafD39Ay0lzWkS-o",
+  "relay": "https://relay.example.test/dop",
+  "vault_label": "camille main",
+  "link": "dopphone://pair?r=https%3A%2F%2Frelay.example.test%2Fdop&p=08e3a1fcbeb23b9b15368dee4a47fa6a&k=B-DZtY6mpqLuPZ360fPs4KgMNFsUafD39Ay0lzWkS-o&n=camille%20main&a=V1SgbzAYo8QDHONd5oD_opQMxeXHioyoPwk_xzV9M9g",
+  "signing_priv": "zF7M1Uav+FQeTI44ScdvFrJj4hjPdY/i8bhp5E1PMaY=",
+  "agreement_priv": "H9c9Gl16qO2C93N/gGsjvMMIrityrxYWPa8vvgoEdvw=",
+  "fingerprint": "E49E-6108",
+  "message": "dop-phone-pair-v1\n08e3a1fcbeb23b9b15368dee4a47fa6a\n80408eb9b83dbc46\nBKrqXuXdIWWTlhNxEki6+/BcNZQU5GpcBXeb/fY/U50UUu/O4Cmjlz/rZyA3CpcnWdaYjSjkJGG2KPAFsm3AjMY=\nBLvjpbSOsfsW0T21rcuLLXWbriR6mbcn2P6poPl+8A6ZauHc5FR2v6qEFSIB6xwGJpBxk/KsOiOkDm6GgQW2eXg=\nXHMQM_AetmycGV3sbQPUhWJq9mLoAjqyMYMlN1FVJsc\nCamille's iPhone",
+  "mac": "g1TojGZ4nf/o2nNKmjnqceETbiCFZg3EPmXXMuqXIJA=",
+  "response": {
+    "device_id": "80408eb9b83dbc46",
+    "name": "Camille's iPhone",
+    "signing_pub": "BKrqXuXdIWWTlhNxEki6+/BcNZQU5GpcBXeb/fY/U50UUu/O4Cmjlz/rZyA3CpcnWdaYjSjkJGG2KPAFsm3AjMY=",
+    "agreement_pub": "BLvjpbSOsfsW0T21rcuLLXWbriR6mbcn2P6poPl+8A6ZauHc5FR2v6qEFSIB6xwGJpBxk/KsOiOkDm6GgQW2eXg=",
+    "inbox_token": "XHMQM_AetmycGV3sbQPUhWJq9mLoAjqyMYMlN1FVJsc",
+    "mac": "g1TojGZ4nf/o2nNKmjnqceETbiCFZg3EPmXXMuqXIJA=",
+    "signature": "MEYCIQDy3RSJThWejTU0K8cuWC+DYUDDmKP4yz5qJtfdiLA0YQIhAO4BoC5YfRghIAWuMH2KEFFsZcP1kAwDIX0vHSMCTkJ8"
+  }
+}
