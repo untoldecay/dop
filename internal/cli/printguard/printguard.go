@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -238,7 +239,7 @@ func Guard(req Request) error {
 	phoneCard := card
 	phoneCard.Where = tctx.Describe()
 	if wait := req.Client.PhoneWait(string(req.Kind), timeout); wait > 0 {
-		fmt.Fprintf(os.Stderr, "dop %s: waiting for approval on the Mac or a paired phone (up to %s)\n", req.Kind, approvalcard.Human(wait))
+		fmt.Fprintf(os.Stderr, "dop %s: waiting for approval on the Mac or a paired phone (up to %s)\n", strings.Fields(shortCmd(req.Kind))[0], approvalcard.Human(wait))
 	}
 	resp, err := req.Client.AskApproval(admin.ApprovalPopupReq{
 		Kind:       string(req.Kind),
