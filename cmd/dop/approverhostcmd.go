@@ -50,6 +50,8 @@ import (
 const approverHostUsage = `usage:
   dop approver-host run [--passphrase-file F] [--health-addr ADDR] [--interval 5s] [--wait]
                          approve phone-signed lease requests and remote claims (foreground)
+  dop approver-host set-passphrase [--passphrase-file F] [--passphrase-stdin]
+                         check the admin passphrase unlocks the key, write it to the 0600 file
   dop approver-host status [--json]   the running host session
   dop approver-host check [--passphrase-file F]
                          check the setup (passphrase file, key, vault, phones) without starting
@@ -70,6 +72,8 @@ func runApproverHost(args []string) int {
 		return runApproverHostRun(args[1:])
 	case "status":
 		return runApproverHostStatus(args[1:])
+	case "set-passphrase":
+		return runApproverHostSetPassphrase(args[1:])
 	case "check":
 		return runApproverHostCheck(args[1:])
 	case "help", "-h", "--help":
@@ -215,7 +219,9 @@ func (h *hostHealth) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(out)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(out)
 }
 
 func serveHostHealth(addr string, h *hostHealth) (*http.Server, error) {
@@ -507,6 +513,56 @@ func checkHostPhone(v *vault.Vault, deviceID, adminPub string) error {
 		return fmt.Errorf("device decision: phone %s was not paired by this approver host — pair it here with `dop phone pair`", deviceID)
 	}
 	return nil
+}
+
+// runApproverHostSetPassphrase writes the passphrase file: asked (or on
+// stdin), checked against the admin key, written 0600 by this user. The
+// last setup step — a waiting `run --wait` starts on it.
+func runApproverHostSetPassphrase(args []string) int {
+	fs := flag.NewFlagSet("approver-host set-passphrase", flag.ExitOnError)
+	passFlag := fs.String("passphrase-file", "", "as for run")
+	fromStdin := fs.Bool("passphrase-stdin", false, "read the admin passphrase from stdin")
+	_ = fs.Parse(args)
+	fail := func(err error) int { fmt.Fprintf(os.Stderr, "dop approver-host set-passphrase: %v\n", err); return 1 }
+	paths, _ := config.Resolve()
+	passFile := *passFlag
+	if passFile == "" {
+		passFile = defaultPassphraseFile(paths)
+	}
+	if !admin.KeyFileExists(paths) {
+		return fail(errors.New(errNoAdminKey))
+	}
+	pass, err := readPassphrase("Admin passphrase (the one `dop admin login` takes): ", *fromStdin)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := admin.LoadAndUnwrap(paths, pass); err != nil {
+		return fail(fmt.Errorf("that passphrase does not unlock this machine's admin key: %w", err))
+	}
+	if err := os.MkdirAll(filepath.Dir(passFile), 0o700); err != nil {
+		return fail(err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(passFile), ".approver-host-pass-*")
+	if err != nil {
+		return fail(err)
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return fail(err)
+	}
+	if _, err := tmp.WriteString(pass + "\n"); err != nil {
+		tmp.Close()
+		return fail(err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fail(err)
+	}
+	if err := os.Rename(tmp.Name(), passFile); err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(os.Stderr, "dop approver-host: passphrase file written (%s, mode 0600)\n", passFile)
+	return 0
 }
 
 func runApproverHostStatus(args []string) int {

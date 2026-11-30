@@ -11,7 +11,7 @@
 #
 #   [J1] H joins with its own identity; A approves the join
 #   [J2] H pairs the phone (paired_by = H); A goes offline (daemon stopped)
-#   [R0] run refuses a passphrase file readable by others; check passes at 0600
+#   [R0] set-passphrase checks + writes 0600; run refuses a file readable by others; check passes
 #   [R1] run: health endpoint up, session unlocked, host mode
 #   [G1] host session refuses token issue, passphrase approvals, logout
 #   [L1] server's lease request → H forwards → phone approves 30m → server gets the lease
@@ -111,7 +111,11 @@ pass "phone paired with the host; Mac offline"
 
 echo "=== [R0] passphrase file must be 0600"
 PF="$H_ROOT/approver-host.passphrase"
-printf "%s\n" "$PASS_H" > "$PF"; chmod 644 "$PF"
+if echo "wrong-pass-word-long" | h approver-host set-passphrase --passphrase-stdin >/dev/null 2>&1; then fail "set-passphrase took a wrong passphrase"; fi
+[[ -e "$PF" ]] && fail "wrong passphrase written"
+echo "$PASS_H" | h approver-host set-passphrase --passphrase-stdin >/dev/null 2>&1 || fail "set-passphrase"
+[[ $(stat -f %Lp "$PF" 2>/dev/null || stat -c %a "$PF") == 600 ]] || fail "passphrase file not 0600"
+chmod 644 "$PF"
 if h approver-host run >"$WORKROOT/r0.log" 2>&1; then fail "run accepted a 0644 passphrase file"; fi
 grep -q "chmod 600" "$WORKROOT/r0.log" || { cat "$WORKROOT/r0.log"; fail "wrong refusal"; }
 chmod 600 "$PF"
