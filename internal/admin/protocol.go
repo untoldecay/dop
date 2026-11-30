@@ -47,6 +47,8 @@ const (
 	// as the LOCAL fast-path; they fall back to the tunnel+phone flow
 	// when the daemon isn't reachable or the popup times out.
 	OpApprovalPopup = "approval_popup"
+	// dop-1rj — would a local question also reach a paired phone?
+	OpApprovalPhones = "approval_phones"
 	// v1.14.0-rc6 — shell-trust cache for the eval/pipe pattern. rc6i
 	// supersedes this with OpTrustContext (richer context + metadata +
 	// idle TTL). OpShellTrust retained for one release cycle so an
@@ -150,6 +152,19 @@ type ApprovalPopupReq struct {
 	// code to compare — for the copy that goes to paired phones. Kind
 	// and Subject above still win. An older daemon ignores it.
 	Card *approvalcard.Card `json:"card,omitempty"`
+}
+
+// ApprovalPhonesReq asks whether an approval_popup of this kind would
+// also go to paired phones (dop-1rj).
+type ApprovalPhonesReq struct {
+	Kind      string `json:"kind"`
+	TimeoutMs int    `json:"timeout_ms,omitempty"` // the dialog's
+}
+
+// ApprovalPhonesResp — WaitMs is how long the question would stay open
+// for the phones; 0 = no phone would be asked.
+type ApprovalPhonesResp struct {
+	WaitMs int64 `json:"wait_ms"`
 }
 
 // ShellTrustReq — v1.14.0-rc6. Legacy shape; retained for one release

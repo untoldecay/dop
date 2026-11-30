@@ -4,7 +4,7 @@
 # so the phone alone answers the `dop use` question; fake relay + a
 # software phone (testdata/e2e/fakephone).
 #
-#   [U1] dop use, no passphrase anywhere → the phone approves → export line
+#   [U1] dop use, no passphrase anywhere → "waiting … (up to 5m)" → the phone approves → export line
 #   [U2] dop use in another trust context → the phone denies → refused
 #   [U3] the card went out as print-bearer / red; phone decisions audited (surface local)
 set -euo pipefail
@@ -70,6 +70,7 @@ use_with e2e-one
 wait $USE || { cat "$WORKROOT/use.err"; fail "dop use failed after the phone approved"; }
 grep -q '^export DOP_TOKEN=tok_1' "$WORKROOT/use.out" || { cat "$WORKROOT/use.out" "$WORKROOT/use.err"; fail "no export line"; }
 grep -q "approved on a paired phone" "$WORKROOT/use.err" || { cat "$WORKROOT/use.err"; fail "use output"; }
+grep -q "waiting for approval on the Mac or a paired phone (up to 5m)" "$WORKROOT/use.err" || { cat "$WORKROOT/use.err"; fail "no wait line"; }
 grep -q "^answered local:[0-9a-f]* print-bearer approve" "$WORKROOT/ans.out" || { cat "$WORKROOT/ans.out"; fail "card kind / id"; }
 pass "approved on the phone, no passphrase typed"
 

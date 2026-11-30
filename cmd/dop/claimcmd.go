@@ -733,8 +733,12 @@ func approveViaDialog(paths *config.Paths, client *admin.Client, rec pendingclai
 	// the same question; the dialog closes when they do.
 	phoneCard := card
 	phoneCard.Where = phoneVaultLabel()
+	timeout := userprefs.Load(paths).ApprovalTimeout()
+	if wait := client.PhoneWait(string(approvalcard.KindClaim), timeout); wait > 0 {
+		fmt.Fprintf(os.Stderr, "dop claim: waiting for approval on the Mac or a paired phone (up to %s)\n", approvalcard.Human(wait))
+	}
 	resp, perr := client.AskApproval(admin.ApprovalPopupReq{Kind: string(approvalcard.KindClaim), Subject: rec.Subject, PromptText: body,
-		TimeoutMs: int(userprefs.Load(paths).ApprovalTimeout().Milliseconds()), Card: &phoneCard})
+		TimeoutMs: int(timeout.Milliseconds()), Card: &phoneCard})
 	decision, reason := resp.Decision, resp.Reason
 	surface := "dialog"
 	if resp.Via == "phone" {

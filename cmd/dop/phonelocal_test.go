@@ -32,6 +32,8 @@ type localRig struct {
 	sess   *admin.Session
 	admin  *admin.Client
 	paths  *config.Paths
+	lp     *localPhones
+	wait   time.Duration // how long questions stay open for the phones
 	// the stub dialog: it blocks until answer gets a result or the
 	// daemon closes it (closed then gets the ctx error).
 	answer chan approvalprompt.Result
@@ -90,7 +92,8 @@ func newLocalRig(t *testing.T, nPhones int) *localRig {
 		signer: func() (*cardSigner, error) {
 			return &cardSigner{pub: adminPub, sign: func(m []byte) ([]byte, error) { return ed25519.Sign(adminPriv, m), nil }}, nil
 		}}
-	r.sess.SetPhoneAsker(lp.ask)
+	r.lp = lp
+	r.sess.SetPhones(admin.PhoneForwarder{Ask: lp.ask, Paired: lp.paired, Wait: func() time.Duration { return r.wait }})
 	return r
 }
 
@@ -314,5 +317,85 @@ func TestLocalPhoneWithoutDialog(t *testing.T) {
 	case <-r.asked:
 		t.Fatal("DOP_NO_POPUP=1 opened the dialog")
 	default:
+	}
+}
+
+func TestLocalDialogTimeoutPhoneLater(t *testing.T) {
+	r := newLocalRig(t, 1)
+	r.wait = 20 * time.Second
+	if w := r.admin.PhoneWait("print_use", 10*time.Second); w != 20*time.Second {
+		t.Fatalf("PhoneWait %v", w)
+	}
+	out := r.ask("print_use")
+	p := r.devs[0]
+	item, c := r.card(p)
+	exp, _ := phone.ParseTime(c.ExpiresAt)
+	if left := time.Until(exp); left < 15*time.Second || left > 21*time.Second {
+		t.Fatalf("card expires in %v, want the phone window (20s)", left)
+	}
+	<-r.asked
+	r.answer <- approvalprompt.Result{Timeout: true} // nobody at the Mac
+	select {
+	case o := <-out:
+		t.Fatalf("the dialog's timeout decided while a phone card was open: %+v", o.resp)
+	case <-time.After(300 * time.Millisecond):
+	}
+	_ = r.client.PostDecision(p, item.ItemID, p.Decide(c, phone.Approve, "", time.Now()))
+	if resp := r.result(out); resp.Decision != "approved" || resp.Via != "phone" {
+		t.Fatalf("resp %+v", resp)
+	}
+}
+
+func TestLocalPhoneWindowEnds(t *testing.T) {
+	r := newLocalRig(t, 1)
+	r.wait = 800 * time.Millisecond
+	start := time.Now()
+	out := r.ask("print_use")
+	p := r.devs[0]
+	r.card(p)
+	<-r.asked
+	r.answer <- approvalprompt.Result{Timeout: true}
+	resp := r.result(out)
+	if resp.Decision != "timeout" || resp.Via != "" {
+		t.Fatalf("resp %+v", resp)
+	}
+	if el := time.Since(start); el < 700*time.Millisecond {
+		t.Fatalf("returned after %v, before the phone window ended", el)
+	}
+	r.waitInboxEmpty(p)
+}
+
+func TestLocalNoPhoneTimingUnchanged(t *testing.T) {
+	r := newLocalRig(t, 0)
+	r.wait = time.Hour
+	if w := r.admin.PhoneWait("print_use", 10*time.Second); w != 0 {
+		t.Fatalf("PhoneWait with no phone %v", w)
+	}
+	start := time.Now()
+	out := r.ask("print_use")
+	<-r.asked
+	r.answer <- approvalprompt.Result{Timeout: true}
+	if resp := r.result(out); resp.Decision != "timeout" {
+		t.Fatalf("resp %+v", resp)
+	}
+	if el := time.Since(start); el > 3*time.Second {
+		t.Fatalf("no phone, yet the timeout came after %v", el)
+	}
+}
+
+func TestLocalPhoneWaitOnlyEligible(t *testing.T) {
+	r := newLocalRig(t, 1)
+	r.wait = time.Minute
+	if w := r.admin.PhoneWait("print_env", 10*time.Second); w != 0 {
+		t.Fatalf("print_env PhoneWait %v", w)
+	}
+	r.wait = 0
+	if w := r.admin.PhoneWait("claim", 10*time.Second); w != 10*time.Second {
+		t.Fatalf("no extra wait: PhoneWait %v, want the dialog's", w)
+	}
+	t.Setenv("DOP_NO_PHONE", "1")
+	r.lp.cacheFor = 0
+	if w := r.admin.PhoneWait("claim", 10*time.Second); w != 0 {
+		t.Fatalf("DOP_NO_PHONE PhoneWait %v", w)
 	}
 }

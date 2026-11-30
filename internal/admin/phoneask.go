@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/fray/dop/internal/approvalcard"
@@ -36,11 +37,61 @@ type PhoneAnswer struct {
 // from the phone.
 type PhoneAsker func(ctx context.Context, q PhoneQuestion) (PhoneAnswer, bool)
 
-// SetPhoneAsker turns forwarding of local questions on (nil = off).
-func (s *Session) SetPhoneAsker(f PhoneAsker) {
+// PhoneForwarder is what the daemon needs to put local questions on
+// the paired phones.
+type PhoneForwarder struct {
+	Ask PhoneAsker
+	// Wait is how long a question stays open for the phones (from the
+	// moment it is asked) when that is longer than the dialog: a phone
+	// in a pocket needs minutes, not the dialog's 15-60 s. nil / 0 =
+	// as long as the dialog. Ask returns at once when no phone is
+	// paired, so then the timing is the dialog's.
+	Wait func() time.Duration
+	// Paired says whether a question would reach a phone now (for the
+	// "waiting … (up to 5m)" line the asking CLI prints).
+	Paired func() bool
+}
+
+// SetPhones turns forwarding of local questions on (zero value = off).
+func (s *Session) SetPhones(f PhoneForwarder) {
 	s.mu.Lock()
-	s.phoneAsk = f
+	s.phones = f
 	s.mu.Unlock()
+}
+
+// phoneWait is how long an eligible question stays open for the phones.
+func (s *Session) phoneWait(dialog time.Duration) time.Duration {
+	s.mu.Lock()
+	w := s.phones.Wait
+	s.mu.Unlock()
+	if w != nil {
+		if d := w(); d > dialog {
+			return d
+		}
+	}
+	return dialog
+}
+
+// opApprovalPhones answers the CLI's "would this question also reach a
+// phone, and for how long?" before it asks (dop-1rj).
+func (s *Session) opApprovalPhones(payload []byte) Response {
+	var req ApprovalPhonesReq
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return Response{Error: "approval_phones: bad payload"}
+	}
+	s.mu.Lock()
+	f := s.phones
+	s.mu.Unlock()
+	out := ApprovalPhonesResp{}
+	if f.Ask != nil && PhoneEligible(req.Kind) && (f.Paired == nil || f.Paired()) {
+		dialog := time.Duration(req.TimeoutMs) * time.Millisecond
+		if dialog <= 0 {
+			dialog = 60 * time.Second
+		}
+		out.WaitMs = s.phoneWait(dialog).Milliseconds()
+	}
+	body, _ := json.Marshal(out)
+	return okResp(body)
 }
 
 // PhoneEligible says which local questions may be answered on a phone.
@@ -82,7 +133,7 @@ type phoneOutcome struct {
 // error is returned (the caller falls back as before).
 func (s *Session) askBoth(q approvalprompt.Question, phoneCard *approvalcard.Card, noWindow bool) (approvalprompt.Result, *PhoneAnswer, error) {
 	s.mu.Lock()
-	ask, prompt := s.phoneAsk, s.prompt
+	ask, prompt := s.phones.Ask, s.prompt
 	s.mu.Unlock()
 	if prompt == nil {
 		prompt = approvalprompt.AskCard
@@ -107,7 +158,7 @@ func (s *Session) askBoth(q approvalprompt.Question, phoneCard *approvalcard.Car
 			timeout = 60 * time.Second
 		}
 		pc := *phoneCard
-		if exp := s.now().Add(timeout); pc.Expires.IsZero() || pc.Expires.After(exp) {
+		if exp := s.now().Add(s.phoneWait(timeout)); pc.Expires.IsZero() || pc.Expires.After(exp) {
 			pc.Expires = exp
 		}
 		pctx, pcancel := context.WithDeadline(ctx, pc.Expires)
@@ -118,14 +169,16 @@ func (s *Session) askBoth(q approvalprompt.Question, phoneCard *approvalcard.Car
 		}()
 	}
 
-	var winErr error
+	var win windowOutcome
 	winDone := false
 	for {
 		select {
 		case w := <-winCh:
-			winCh, winDone, winErr = nil, true, w.err
-			if w.err != nil && phoneCh != nil {
-				continue // no dialog here: the phones may still answer
+			winCh, winDone, win = nil, true, w
+			// No dialog here, or it gave up unanswered: the phones keep
+			// the question until their window ends.
+			if phoneCh != nil && (w.err != nil || w.res.Timeout) {
+				continue
 			}
 			return w.res, nil, w.err // cancel() takes the phone cards back
 		case p := <-phoneCh:
@@ -134,7 +187,7 @@ func (s *Session) askBoth(q approvalprompt.Question, phoneCard *approvalcard.Car
 				return approvalprompt.Result{}, &p.ans, nil // cancel() closes the dialog
 			}
 			if winDone {
-				return approvalprompt.Result{}, nil, winErr
+				return win.res, nil, win.err // what the dialog's timeout / error did before
 			}
 		}
 	}

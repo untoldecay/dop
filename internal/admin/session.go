@@ -76,8 +76,8 @@ type Session struct {
 
 	// dop-1rj — local questions also go to paired phones (nil = off);
 	// prompt is the dialog (nil = approvalprompt.AskCard).
-	phoneAsk PhoneAsker
-	prompt   func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
+	phones PhoneForwarder
+	prompt func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
 }
 
 // SessionOpts configures StartSession.
@@ -265,6 +265,8 @@ func (s *Session) dispatch(req Request) Response {
 		return s.opUnwrapPortable(req.Data)
 	case OpApprovalPopup:
 		return s.opApprovalPopup(req.Data)
+	case OpApprovalPhones:
+		return s.opApprovalPhones(req.Data)
 	case OpShellTrust:
 		return s.opShellTrust(req.Data)
 	case OpTrustContext:
@@ -487,7 +489,7 @@ func (s *Session) opApprovalPopup(payload []byte) Response {
 	// Paired phones (dop-1rj) may still answer an eligible question.
 	noWindow := os.Getenv("DOP_NO_POPUP") == "1"
 	s.mu.Lock()
-	phones := s.phoneAsk != nil && PhoneEligible(req.Kind)
+	phones := s.phones.Ask != nil && PhoneEligible(req.Kind)
 	s.mu.Unlock()
 	if noWindow && !phones {
 		body, _ := json.Marshal(ApprovalPopupResp{Decision: "unsupported", Reason: "DOP_NO_POPUP=1"})

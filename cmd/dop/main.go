@@ -117,6 +117,7 @@ env:
   DOP_NO_TUI                    disable TUI on 'dop' alone (agents/cron)
   DOP_PHONE_RELAY               relay for dop phone pair when --relay is not given (else the phone_relay preference)
   DOP_NO_PHONE=1                no question (remote or local dialog) is forwarded to paired phones
+  DOP_PHONE_LOCAL_WAIT          how long a local question waits for a paired phone (default 5m)
   DOP_ADMIN_TTL                 admin session idle timeout (default 15m)
   DOP_ADMIN_MAX_TTL             admin session absolute timeout (default 60m)
   DOP_AUTO_PULL                 max staleness before dop exec auto-pulls (default 5m)

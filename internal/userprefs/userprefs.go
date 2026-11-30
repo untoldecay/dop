@@ -33,6 +33,11 @@ type Prefs struct {
 	// supported choices in the TUI settings view: 15 / 30 / 60.
 	// 0 (unset in YAML) → use default.
 	ApprovalPopupTimeoutSeconds int `yaml:"approval_popup_timeout_seconds,omitempty"`
+	// PhoneLocalWaitSeconds — dop-1rj. How long a local question (the
+	// dop use / dop claim dialog) stays open for paired phones after
+	// the dialog itself gave up. 0 (unset) → PhoneLocalWaitDefault.
+	// DOP_PHONE_LOCAL_WAIT overrides it.
+	PhoneLocalWaitSeconds int `yaml:"phone_local_wait,omitempty"`
 	// Harness — rc7i. Which AI coding harness the operator primarily
 	// uses, so DOP's trust-context cache can consult the right session
 	// env var without an explicit DOP_INFER_HARNESS_SESSION=1 opt-in.
@@ -231,6 +236,42 @@ func Save(paths *config.Paths, p Prefs) error {
 		return err
 	}
 	return os.WriteFile(Path(paths), b, 0o600)
+}
+
+// PhoneLocalWaitDefault is how long a local question waits for a
+// paired phone when nothing is configured: the operator has to take
+// the phone out and open the app.
+const PhoneLocalWaitDefault = 5 * time.Minute
+
+// PhoneLocalWaitMax bounds a configured wait.
+const PhoneLocalWaitMax = 30 * time.Minute
+
+// PhoneLocalWait is how long a local question stays open for paired
+// phones: DOP_PHONE_LOCAL_WAIT (a duration like "2m", or seconds),
+// else phone_local_wait (seconds), else 5 minutes. Clamped to
+// [0, 30m]; 0 means the phone gets no longer than the dialog.
+func (p Prefs) PhoneLocalWait() time.Duration {
+	d := PhoneLocalWaitDefault
+	if p.PhoneLocalWaitSeconds > 0 {
+		d = time.Duration(p.PhoneLocalWaitSeconds) * time.Second
+	}
+	if v := strings.TrimSpace(os.Getenv("DOP_PHONE_LOCAL_WAIT")); v != "" {
+		if e, err := time.ParseDuration(v); err == nil {
+			d = e
+		} else {
+			var n int
+			if _, err := fmt.Sscanf(v, "%d", &n); err == nil && fmt.Sprint(n) == v {
+				d = time.Duration(n) * time.Second
+			}
+		}
+	}
+	if d < 0 {
+		d = 0
+	}
+	if d > PhoneLocalWaitMax {
+		d = PhoneLocalWaitMax
+	}
+	return d
 }
 
 // ApprovalTimeout returns the operator's configured dialog timeout

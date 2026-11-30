@@ -181,6 +181,21 @@ func (c *Client) AskApproval(req ApprovalPopupReq) (ApprovalPopupResp, error) {
 	return r, nil
 }
 
+// PhoneWait says how long an approval of this kind would stay open
+// for paired phones (0 = none would be asked, or an older daemon).
+func (c *Client) PhoneWait(kind string, dialog time.Duration) time.Duration {
+	data, _ := json.Marshal(ApprovalPhonesReq{Kind: kind, TimeoutMs: int(dialog.Milliseconds())})
+	resp, err := c.call(Request{Op: OpApprovalPhones, Data: data})
+	if err != nil {
+		return 0
+	}
+	var r ApprovalPhonesResp
+	if json.Unmarshal(resp.Data, &r) != nil {
+		return 0
+	}
+	return time.Duration(r.WaitMs) * time.Millisecond
+}
+
 // ShellTrustCheck — v1.14.0-rc6. Asks the daemon whether the current
 // shell PID is already trusted for the given subject on the eval/pipe
 // print path. Non-fatal: any error returns false (safe default).

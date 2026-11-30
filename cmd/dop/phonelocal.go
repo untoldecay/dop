@@ -20,12 +20,14 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fray/dop/internal/admin"
 	"github.com/fray/dop/internal/audit"
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/phone"
+	"github.com/fray/dop/internal/userprefs"
 	"github.com/fray/dop/internal/vault"
 )
 
@@ -36,12 +38,62 @@ type localPhones struct {
 	signer func() (*cardSigner, error)
 	now    func() time.Time
 	poll   time.Duration
+
+	mu       sync.Mutex
+	cached   map[string]vault.Phone // the last phones() read, for cacheFor
+	cachedAt time.Time
+	cacheFor time.Duration // paired() then ask() read the vault once
 }
 
 func newLocalPhones(paths *config.Paths) *localPhones {
 	b := newPhoneBridge(paths, nil)
 	return &localPhones{paths: paths, label: b.label, phones: b.phones, signer: b.signer, now: time.Now,
-		poll: envDuration("DOP_PHONE_POLL", 2*time.Second)}
+		poll: envDuration("DOP_PHONE_POLL", 2*time.Second), cacheFor: 20 * time.Second}
+}
+
+// forwarder is what the session daemon gets.
+func (l *localPhones) forwarder() admin.PhoneForwarder {
+	return admin.PhoneForwarder{Ask: l.ask, Paired: l.paired,
+		Wait: func() time.Duration { return userprefs.Load(l.paths).PhoneLocalWait() }}
+}
+
+// mine is the phones a card from this admin would reach.
+func (l *localPhones) mine() (map[string]vault.Phone, *cardSigner) {
+	if os.Getenv("DOP_NO_PHONE") == "1" {
+		return nil, nil
+	}
+	now := time.Now()
+	l.mu.Lock()
+	all := l.cached
+	if all == nil || l.cacheFor <= 0 || now.Sub(l.cachedAt) > l.cacheFor {
+		l.mu.Unlock()
+		all = l.phones()
+		l.mu.Lock()
+		l.cached, l.cachedAt = all, now
+	}
+	l.mu.Unlock()
+	if len(all) == 0 {
+		return nil, nil
+	}
+	signer, err := l.signer()
+	if err != nil {
+		return nil, nil
+	}
+	out := map[string]vault.Phone{}
+	for id, p := range all {
+		// The phone trusts the key of the admin that paired it; another
+		// admin's cards would be dropped there.
+		if p.PairedBy == "" || strings.EqualFold(p.PairedBy, hex.EncodeToString(signer.pub)) {
+			out[id] = p
+		}
+	}
+	return out, signer
+}
+
+// paired says whether a local question would reach a phone now.
+func (l *localPhones) paired() bool {
+	p, _ := l.mine()
+	return len(p) > 0
 }
 
 type localForward struct {
@@ -54,15 +106,8 @@ type localForward struct {
 
 // ask implements admin.PhoneAsker.
 func (l *localPhones) ask(ctx context.Context, q admin.PhoneQuestion) (admin.PhoneAnswer, bool) {
-	if os.Getenv("DOP_NO_PHONE") == "1" {
-		return admin.PhoneAnswer{}, false
-	}
-	phones := l.phones()
+	phones, signer := l.mine()
 	if len(phones) == 0 {
-		return admin.PhoneAnswer{}, false
-	}
-	signer, err := l.signer()
-	if err != nil {
 		return admin.PhoneAnswer{}, false
 	}
 	now := l.now
@@ -83,11 +128,6 @@ func (l *localPhones) ask(ctx context.Context, q admin.PhoneQuestion) (admin.Pho
 	postCtx, cancelPost := context.WithTimeout(ctx, 20*time.Second)
 	for _, dev := range ids {
 		p := phones[dev]
-		// The phone trusts the key of the admin that paired it; another
-		// admin's cards would be dropped there.
-		if p.PairedBy != "" && !strings.EqualFold(p.PairedBy, hex.EncodeToString(signer.pub)) {
-			continue
-		}
 		card := phoneCardOf(id, q.Card, phone.NewNonce(), issued, l.label) // a fresh nonce per forward
 		itemID, err := forwardCard(postCtx, dev, p, card, signer)
 		if err != nil {
