@@ -79,7 +79,7 @@ run_e2e() {
     for t in $(ls testdata/e2e/v1_*.sh 2>/dev/null | sort); do
         name=$(basename "$t")
         logf=$(mktemp)
-        if DOP_NO_TUI=1 DOP_BIN="$DOP_ROOT/dop" bash "$t" > "$logf" 2>&1; then
+        if DOP_NO_TUI=1 DOP_NO_POPUP=1 DOP_BIN="$DOP_ROOT/dop" bash "$t" > "$logf" 2>&1; then
             green "  ✓ $name"
             passed=$((passed + 1))
         else
