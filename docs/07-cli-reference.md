@@ -682,11 +682,13 @@ dop approve-remote --list
 
 ## Phone approver
 
-An iPhone running DOP can answer lease requests and remote claims. The approval watcher seals each open question to every paired phone and posts it to the phone's relay inbox; the phone shows it, you approve with Face ID, the phone signs the answer, and the watcher runs `approve-remote --device-decision` with it. The Mac still executes with the admin key; the session must be unlocked. The native dialog, the TUI and the passphrase keep working — the first answer wins, and a card answered elsewhere is taken back from the relay.
+An iPhone running DOP can answer lease requests and remote claims, and the daemon's local questions (below). The approval watcher seals each open question to every paired phone and posts it to the phone's relay inbox; the phone shows it, you approve with Face ID, the phone signs the answer, and the watcher runs `approve-remote --device-decision` with it. The Mac still executes with the admin key; the session must be unlocked. The native dialog, the TUI and the passphrase keep working — the first answer wins, and a card answered elsewhere is taken back from the relay.
 
 A phone's signature stands in for the approval passphrase only because pairing the phone took that passphrase. Every card is signed with the admin's key (inside the session daemon); the phone learns that key from the pairing QR and drops any card it did not sign, so whoever holds the inbox token (the relay included) cannot slip in a fake question. The relay never sees a question or the keys and cannot forge an answer. A phone trusts the admin that paired it: another admin's Mac doesn't forward to it. Phones live in the encrypted vault (`phones:`); an older dop build that saves the vault drops them.
 
-`DOP_NO_PHONE=1` (in the daemon's environment) stops the forwarding. Audit events: `phone_paired`, `phone_removed`, `phone_forwarded`, `phone_decision` (`dop watch --filter phone_decision`).
+**Local questions too.** When the session daemon asks at the Mac itself — the dialog behind `dop use <subject>` (a local agent getting its bearer, which also opens the trust context for the next calls) and behind a local `dop claim` — the same question goes to every phone this admin paired, in parallel with the dialog. The card uses the dialog's kind (`print-bearer`, red, for `dop use`; `claim` for a claim, with the SAS in the *who* line) and expires with the dialog. First answer wins: a phone's verified approve or deny decides exactly as the dialog's buttons would and closes the dialog; an answer at the dialog takes the card back from the relay. The daemon checks the answer itself before acting on it — paired key in the vault, signature, the card's request id and fresh nonce, no stray choice, `decided_at` inside the card's window — and uses each answer once; a bad one is logged and ignored, and the dialog still decides. Without a dialog (`DOP_NO_POPUP=1`, no GUI) the phones alone may answer until the card expires, then the usual fallback follows. `dop env` (keys into a transcript), the bearer + PIN printed by `dop token issue` and `dop claim`'s export line stay at the dialog with the typed passphrase: nothing on the remote path hands those out on a phone tap. The output says `approved on a paired phone` / `denied on a paired phone`; the grant is audited with `channel: phone_device`.
+
+`DOP_NO_PHONE=1` (in the daemon's environment) stops the forwarding, remote and local. Audit events: `phone_paired`, `phone_removed`, `phone_forwarded`, `phone_decision` (`dop watch --filter phone_decision`; local questions carry `surface: local`).
 
 ### `dop phone pair`
 
@@ -974,7 +976,7 @@ dop credential-helper remove --host <H>
 | `DOP_VAULT` | — | Override the vault path. |
 | `DOP_NO_TUI` | — | `1` makes bare `dop` print usage instead of launching the TUI. |
 | `DOP_PHONE_RELAY` | — | Relay for `dop phone pair` when `--relay` isn't given (else the `phone_relay` preference in `tui-prefs.yaml`). |
-| `DOP_NO_PHONE` | — | `1` in the session daemon's environment: the approval watcher doesn't forward questions to paired phones. |
+| `DOP_NO_PHONE` | — | `1` in the session daemon's environment: no question — remote (the approval watcher) or local (the `dop use` / `dop claim` dialog) — goes to paired phones. |
 | `DOP_PHONE_VAULT_LABEL` | host name | The name the phone shows for this Mac / vault on pairing and on every card. |
 | `DOP_ADMIN_TTL` | `15m` | Admin session idle timeout. |
 | `DOP_ADMIN_MAX_TTL` | `60m` | Admin session absolute timeout. |

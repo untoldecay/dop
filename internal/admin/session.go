@@ -73,6 +73,11 @@ type Session struct {
 
 	// Optional: nowFn overrides time.Now for tests.
 	nowFn func() time.Time
+
+	// dop-1rj — local questions also go to paired phones (nil = off);
+	// prompt is the dialog (nil = approvalprompt.AskCard).
+	phoneAsk PhoneAsker
+	prompt   func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
 }
 
 // SessionOpts configures StartSession.
@@ -83,6 +88,8 @@ type SessionOpts struct {
 	IdleTTL  time.Duration // default 15min
 	AbsTTL   time.Duration // default 60min
 	NowFn    func() time.Time
+	// Prompt replaces the native dialog (tests). nil = approvalprompt.AskCard.
+	Prompt func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
 }
 
 // StartSession creates the unix socket, begins accepting connections, and
@@ -135,6 +142,7 @@ func StartSession(opts SessionOpts) (*Session, error) {
 		trustGrants:   map[string]trustGrant{},
 		done:          make(chan struct{}),
 		nowFn:         opts.NowFn,
+		prompt:        opts.Prompt,
 	}
 	go s.acceptLoop()
 	go s.ttlLoop()
@@ -476,7 +484,12 @@ func (s *Session) opApprovalPopup(payload []byte) Response {
 	s.mu.Unlock()
 	// DOP_NO_POPUP escape hatch for headless CI running on macOS where
 	// osascript would still succeed but there's no human to click.
-	if os.Getenv("DOP_NO_POPUP") == "1" {
+	// Paired phones (dop-1rj) may still answer an eligible question.
+	noWindow := os.Getenv("DOP_NO_POPUP") == "1"
+	s.mu.Lock()
+	phones := s.phoneAsk != nil && PhoneEligible(req.Kind)
+	s.mu.Unlock()
+	if noWindow && !phones {
 		body, _ := json.Marshal(ApprovalPopupResp{Decision: "unsupported", Reason: "DOP_NO_POPUP=1"})
 		return okResp(body)
 	}
@@ -486,10 +499,35 @@ func (s *Session) opApprovalPopup(payload []byte) Response {
 		body = fmt.Sprintf("Approve %s for %q?", req.Kind, req.Subject)
 	}
 	timeout := time.Duration(req.TimeoutMs) * time.Millisecond
-	res, err := approvalprompt.AskCard(context.Background(), approvalprompt.Question{Card: card, Body: body, Timeout: timeout})
+	var phoneCard *approvalcard.Card
+	if phones {
+		pc := card
+		if req.Card != nil {
+			pc = *req.Card
+			pc.Kind, pc.Subject = card.Kind, card.Subject
+		}
+		pc.Options, pc.Default = nil, 0 // these kinds are plain approve / deny
+		phoneCard = &pc
+	}
+	res, byPhone, err := s.askBoth(approvalprompt.Question{Card: card, Body: body, Timeout: timeout}, phoneCard, noWindow)
+	if byPhone != nil {
+		// The phone's verified signature stands in for the passphrase:
+		// pairing took it, and the answer matched the card sent.
+		d := "denied"
+		if byPhone.Approved {
+			d = "approved"
+			s.bumpActivity()
+		}
+		out, _ := json.Marshal(ApprovalPopupResp{Decision: d, Via: "phone", DeviceID: byPhone.DeviceID})
+		return okResp(out)
+	}
 	if err != nil {
 		if errors.Is(err, approvalprompt.ErrUnsupported) {
-			out, _ := json.Marshal(ApprovalPopupResp{Decision: "unsupported", Reason: err.Error()})
+			reason := err.Error()
+			if noWindow {
+				reason = "DOP_NO_POPUP=1"
+			}
+			out, _ := json.Marshal(ApprovalPopupResp{Decision: "unsupported", Reason: reason})
 			return okResp(out)
 		}
 		return Response{Error: "approval_popup: " + err.Error()}

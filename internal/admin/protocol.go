@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/fray/dop/internal/approvalcard"
 )
 
 type Request struct {
@@ -144,6 +146,10 @@ type ApprovalPopupReq struct {
 	PromptText string `json:"prompt_text"`
 	// TimeoutMs bounds the dialog's wait. 0 → daemon default (60s).
 	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// Card (dop-1rj, optional) is the full question — who asks, the
+	// code to compare — for the copy that goes to paired phones. Kind
+	// and Subject above still win. An older daemon ignores it.
+	Card *approvalcard.Card `json:"card,omitempty"`
 }
 
 // ShellTrustReq — v1.14.0-rc6. Legacy shape; retained for one release
@@ -213,6 +219,10 @@ type TrustContextResp struct {
 type ApprovalPopupResp struct {
 	Decision string `json:"decision"` // "approved" | "denied" | "timeout" | "unsupported"
 	Reason   string `json:"reason,omitempty"`
+	// Via is "phone" when a paired phone's verified signature decided
+	// (dop-1rj), "" for the dialog. DeviceID names the phone.
+	Via      string `json:"via,omitempty"`
+	DeviceID string `json:"device_id,omitempty"`
 }
 
 // --- Wire helpers ---

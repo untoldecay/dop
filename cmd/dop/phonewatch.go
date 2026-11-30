@@ -22,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/fray/dop/internal/approvalcard"
 	"github.com/fray/dop/internal/audit"
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/phone"
@@ -100,7 +101,12 @@ func (b *phoneBridge) outstanding() bool {
 
 // phoneCardFor maps an approval card onto the wire card (§3).
 func phoneCardFor(q pendingQuestion, nonce string, now time.Time, vaultLabel string) phone.Card {
-	c := q.card
+	return phoneCardOf(q.id, q.card, nonce, now, vaultLabel)
+}
+
+// phoneCardOf is phoneCardFor for any question id. The wire card has
+// no code row; a code to compare (the local claim's SAS) rides in who.
+func phoneCardOf(id string, c approvalcard.Card, nonce string, now time.Time, vaultLabel string) phone.Card {
 	title := strings.TrimPrefix(c.Title(), "DOP — ")
 	if r, n := utf8.DecodeRuneInString(title); n > 0 {
 		title = string(unicode.ToUpper(r)) + title[n:]
@@ -117,9 +123,13 @@ func phoneCardFor(q pendingQuestion, nonce string, now time.Time, vaultLabel str
 	if exp.IsZero() {
 		exp = now.Add(15 * time.Minute)
 	}
-	return phone.Card{V: 1, RequestID: q.id, Kind: string(c.Kind), Title: title, Subject: c.Subject, Who: c.Who,
+	who := c.Who
+	if c.Code != "" {
+		who = strings.TrimPrefix(who+" · code "+c.Code, " · ")
+	}
+	return phone.Card{V: 1, RequestID: id, Kind: string(c.Kind), Title: title, Subject: c.Subject, Who: who,
 		Where: c.Where, Touches: c.Touches, Effect: c.Effect(), Options: opts, Default: def,
-		Risk:  string(c.Mood()), // lease / remote-claim: routine
+		Risk:  string(c.Mood()), // lease / remote-claim / claim: routine; print-bearer: red
 		Nonce: nonce, IssuedAt: phone.FormatTime(now), ExpiresAt: phone.FormatTime(exp), Vault: vaultLabel}
 }
 

@@ -498,6 +498,11 @@ func runAdminSessionDaemon(args []string) int {
 	if err != nil {
 		return 1
 	}
+	// dop-1rj — the daemon's local questions (dop use, a local claim)
+	// also go to the phones this admin paired; first answer wins.
+	if paths != nil {
+		s.SetPhoneAsker(newLocalPhones(paths).ask)
+	}
 	// v1.21 — remote claims and lease requests arrive through the vault
 	// repo; put up the native dialog for them while the session lives.
 	s.SetWatcherState(startApprovalWatcher(paths, s.SetWatcherState))
