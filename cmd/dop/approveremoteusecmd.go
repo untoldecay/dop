@@ -41,12 +41,13 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, l
 		return fail(fmt.Errorf("no pending lease request %q", ref))
 	}
 	if reject {
+		onHost := onApproverHost(paths)
 		_ = remoteuse.Delete(paths, match.RequestID)
 		if err := gitCommitPushRel(paths, "dop: reject lease request "+match.RequestID[:8], remoteuse.RelPaths(match.RequestID)...); err != nil {
 			fmt.Fprintf(os.Stderr, "dop approve-remote --use: git push failed (%v) — run `dop push`\n", err)
 		}
 		audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteRejected, Subject: match.Subject,
-			Extra: map[string]string{"request": match.RequestID[:8], "host": match.Host}})
+			Extra: hostVia(onHost, map[string]string{"request": match.RequestID[:8], "host": match.Host})})
 		fmt.Fprintf(os.Stderr, "dop approve-remote: rejected lease request %s (%s on %s)\n", match.RequestID[:8], match.Subject, match.Host)
 		return 0
 	}
@@ -64,6 +65,10 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, l
 	client, err := requireAdminSession(paths)
 	if err != nil {
 		return fail(err)
+	}
+	onHost, hostPub := approverHostSession(client)
+	if onHost && deviceFile == "" {
+		return fail(fmt.Errorf("an approver host approves only with a phone's signed decision (--device-decision), never with the passphrase"))
 	}
 	if deviceFile == "" && !approval.Configured(paths) {
 		return fail(fmt.Errorf("no approval passphrase set — run `dop admin set-approval`"))
@@ -89,6 +94,9 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, l
 	via := map[string]string{}
 	if deviceFile != "" {
 		d, err := verifyDeviceDecision(v, deviceFile, "lease:"+match.RequestID, approvalcard.LeaseDurations, match.RequestedAt, match.ExpiresAt)
+		if err == nil && onHost {
+			err = checkHostPhone(v, d.DeviceID, hostPub)
+		}
 		if err != nil {
 			audit.Append(paths, audit.Event{Kind: audit.EventUseRemoteRejected, Subject: match.Subject,
 				Extra: map[string]string{"request": match.RequestID[:8], "reason": "bad_device_decision", "device_id": d.DeviceID}})
@@ -102,7 +110,7 @@ func runApproveRemoteUse(paths *config.Paths, ref string, lease time.Duration, l
 			return fail(fmt.Errorf("--lease %s differs from the phone's choice %s", lease, d.Choice))
 		}
 		lease = chosen
-		via = map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method}
+		via = hostVia(onHost, map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method})
 		fmt.Fprintf(os.Stderr, "approved on phone %s (%s) for %s\n", v.Phones[d.DeviceID].Name, d.DeviceID, d.Choice)
 	}
 	cap := defaultLeaseCap

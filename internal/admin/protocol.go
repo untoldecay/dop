@@ -20,6 +20,9 @@ import (
 type Request struct {
 	Op   string          `json:"op"`
 	Data json.RawMessage `json:"data,omitempty"`
+	// Ticket (dop-jhc) — an approver host session serves key ops only
+	// with a ticket it issued (hostmode.go). Empty everywhere else.
+	Ticket string `json:"ticket,omitempty"`
 }
 
 type Response struct {
@@ -83,6 +86,9 @@ type StatusResp struct {
 	// Watcher says whether the daemon puts up native dialogs for remote
 	// requests: "on", or "off: <reason>".
 	Watcher string `json:"watcher,omitempty"`
+	// HostMode (dop-jhc): a `dop approver-host run` session — it only
+	// approves phone-signed requests and refuses every other op.
+	HostMode bool `json:"host_mode,omitempty"`
 }
 
 // SetTTLReq is the payload of an `OpSetTTL` request. Response is plain ok.

@@ -63,6 +63,11 @@ func runApproveRemote(args []string) int {
 		fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
 		return 1
 	}
+	onHost, hostPub := approverHostSession(client)
+	if onHost && *deviceDecision == "" && !*reject {
+		fmt.Fprintln(os.Stderr, "dop approve-remote: an approver host approves only with a phone's signed decision (--device-decision), never with the passphrase")
+		return 1
+	}
 	if *deviceDecision == "" && !approval.Configured(paths) {
 		fmt.Fprintln(os.Stderr, "dop approve-remote: no approval passphrase set — run `dop admin set-approval`")
 		return 1
@@ -88,7 +93,7 @@ func runApproveRemote(args []string) int {
 		return 1
 	}
 	if *reject {
-		return runRejectRemote(paths, match)
+		return runRejectRemote(paths, match, onHost)
 	}
 	if time.Now().After(match.ExpiresAt) {
 		fmt.Fprintf(os.Stderr, "dop approve-remote: this claim expired at %s\n", match.ExpiresAt.Format(time.RFC3339))
@@ -129,13 +134,16 @@ func runApproveRemote(args []string) int {
 	via := map[string]string{}
 	if *deviceDecision != "" {
 		d, err := verifyDeviceDecision(v, *deviceDecision, "claim:"+match.LookupID, nil, match.RequestedAt, match.ExpiresAt)
+		if err == nil && onHost {
+			err = checkHostPhone(v, d.DeviceID, hostPub)
+		}
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "dop approve-remote: %v\n", err)
 			audit.Append(paths, audit.Event{Kind: audit.EventClaimDenied, Subject: match.Subject, LookupID: match.LookupID,
 				Extra: map[string]string{"reason": "remote_bad_device_decision", "device_id": d.DeviceID}})
 			return 1
 		}
-		via = map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method}
+		via = hostVia(onHost, map[string]string{"via": "phone", "device_id": d.DeviceID, "method": d.Method})
 		fmt.Fprintf(os.Stderr, "approved on phone %s (%s)\n", v.Phones[d.DeviceID].Name, d.DeviceID)
 	}
 	crec, ok := v.Capabilities[match.CapabilityID]
@@ -281,7 +289,7 @@ func withVia(m, via map[string]string) map[string]string {
 // runRejectRemote drops a staged remote claim: pending files removed,
 // committed, pushed. No passphrase — rejecting is safe. The agent's
 // local key becomes an orphan; `dop agent sweep` on that host cleans it.
-func runRejectRemote(paths *config.Paths, match *remoteclaim.Request) int {
+func runRejectRemote(paths *config.Paths, match *remoteclaim.Request, onHost bool) int {
 	if err := remoteclaim.Delete(paths, match.LookupID); err != nil {
 		fmt.Fprintf(os.Stderr, "dop approve-remote --reject: %v\n", err)
 		return 1
@@ -299,7 +307,7 @@ func runRejectRemote(paths *config.Paths, match *remoteclaim.Request) int {
 		Kind:     audit.EventClaimDenied,
 		Subject:  match.Subject,
 		LookupID: match.LookupID,
-		Extra:    map[string]string{"reason": "remote_rejected", "host": match.Host},
+		Extra:    hostVia(onHost, map[string]string{"reason": "remote_rejected", "host": match.Host}),
 	})
 	fmt.Fprintf(os.Stderr, "dop approve-remote: rejected %s (host %s)\n", match.Subject, match.Host)
 	return 0

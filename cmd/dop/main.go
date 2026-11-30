@@ -98,6 +98,11 @@ usage:
   dop phone remove <id|name>                     unpair a phone (approval passphrase)
   dop phone test [<id|name>]                     send a test card, wait for the signed answer
 
+  # Approver host (always-on server; approves phone-signed requests while the Mac is off)
+  dop approver-host run [--passphrase-file F] [--health-addr :8000] [--wait]
+                                                 unlock from a 0600 passphrase file, forward to this admin's phones, approve only their signed answers
+  dop approver-host status | check               the running host session / the setup, without starting
+
   # Common
   dop pull                                       git pull vault
   dop push                                       git push vault
@@ -117,6 +122,8 @@ env:
   DOP_NO_TUI                    disable TUI on 'dop' alone (agents/cron)
   DOP_PHONE_RELAY               relay for dop phone pair when --relay is not given (else the phone_relay preference)
   DOP_NO_PHONE=1                no question (remote or local dialog) is forwarded to paired phones
+  DOP_APPROVER_PASSPHRASE_FILE  approver-host: admin passphrase file, mode 0600 (default <dop home>/approver-host.passphrase)
+  DOP_APPROVER_HEALTH_ADDR      approver-host: serve GET /healthz here (e.g. :8000)
   DOP_PHONE_LOCAL_WAIT          how long a local question waits for a paired phone (default 5m)
   DOP_ADMIN_TTL                 admin session idle timeout (default 15m)
   DOP_ADMIN_MAX_TTL             admin session absolute timeout (default 60m)
@@ -169,6 +176,8 @@ func main() {
 		os.Exit(runReject(os.Args[2:]))
 	case "phone":
 		os.Exit(runPhone(os.Args[2:]))
+	case "approver-host":
+		os.Exit(runApproverHost(os.Args[2:]))
 	case "pending":
 		os.Exit(runPending(os.Args[2:]))
 	case "exec":

@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -53,6 +54,19 @@ type phoneBridge struct {
 	settled map[string]bool          // question ids a phone answered
 	retryAt map[string]time.Time     // a failed post waits a minute
 	last    string                   // for the watcher status line
+	// strict (approver host, dop-jhc): forward only to phones whose
+	// paired_by is this admin — a phone with no paired_by gets nothing.
+	strict bool
+	// via tags the audit events ("approver-host"); "" = none.
+	via string
+	// recheck pulls the vault and says whether question qid is still
+	// open. Before acting on a phone's answer, and after an approve
+	// that failed: a question the Mac (or another admin) answered in
+	// the meantime is settled as "answered elsewhere" instead of being
+	// approved twice or forwarded again with a fresh nonce. nil = skip.
+	recheck func(qid string) bool
+	// eligible is how many phones the last sync could forward to.
+	eligible atomic.Int64
 }
 
 func newPhoneBridge(paths *config.Paths, run func([]string, string) error) *phoneBridge {
@@ -160,10 +174,27 @@ func (b *phoneBridge) sync(qs []pendingQuestion) bool {
 			delete(b.settled, id)
 		}
 	}
+	var phones map[string]vault.Phone
+	if b.strict {
+		// The approver host reports how many phones it can reach even
+		// when nothing is asked.
+		phones = b.phones()
+		n := 0
+		if s, err := b.signer(); err == nil {
+			for _, p := range phones {
+				if b.forwardsTo(p, s.pub) {
+					n++
+				}
+			}
+		}
+		b.eligible.Store(int64(n))
+	}
 	if len(qs) == 0 {
 		return false
 	}
-	phones := b.phones()
+	if phones == nil {
+		phones = b.phones()
+	}
 	for k, f := range b.fwd {
 		if _, ok := phones[f.deviceID]; !ok {
 			b.drop(ctx, k, f)
@@ -210,7 +241,7 @@ func (b *phoneBridge) sync(qs []pendingQuestion) bool {
 			}
 			// The phone trusts the key of the admin that paired it (the
 			// QR's a=); another admin's cards would be dropped.
-			if p.PairedBy != "" && !strings.EqualFold(p.PairedBy, hex.EncodeToString(signer.pub)) {
+			if !b.forwardsTo(p, signer.pub) {
 				continue
 			}
 			k := q.id + " " + id
@@ -230,7 +261,7 @@ func (b *phoneBridge) sync(qs []pendingQuestion) bool {
 			delete(b.retryAt, k)
 			b.fwd[k] = &phoneForward{qid: q.id, deviceID: id, itemID: itemID, phone: p, card: card, q: q}
 			audit.Append(b.paths, audit.Event{Kind: audit.EventPhoneForwarded, Subject: card.Subject, Host: q.card.Where,
-				Extra: map[string]string{"device_id": id, "kind": card.Kind, "id": q.id}})
+				Extra: b.tag(map[string]string{"device_id": id, "kind": card.Kind, "id": q.id})})
 		}
 	}
 	return acted
@@ -242,13 +273,26 @@ func (b *phoneBridge) handle(k string, f *phoneForward, d phone.Decision) bool {
 	note := func(result string) {
 		b.last = fmt.Sprintf("%s %s → phone %s at %s", f.card.Kind, f.card.Subject, result, b.now().Format("15:04:05"))
 		audit.Append(b.paths, audit.Event{Kind: audit.EventPhoneDecision, Subject: f.card.Subject, Host: f.q.card.Where,
-			Extra: map[string]string{"device_id": f.deviceID, "method": d.Method, "result": result, "id": f.qid}})
+			Extra: b.tag(map[string]string{"device_id": f.deviceID, "method": d.Method, "result": result, "id": f.qid})})
 	}
 	result, err := checkForwarded(d, f.deviceID, f.phone, f.card)
 	if err != nil {
 		f.spent = true // a bad answer does not get a second card
 		note(result)
 		return false
+	}
+	// Pull first: the Mac may have answered while the phone decided.
+	elsewhere := func() bool {
+		if b.recheck == nil || b.recheck(f.qid) {
+			return false
+		}
+		delete(b.fwd, k)
+		b.settled[f.qid] = true
+		note("answered elsewhere")
+		return true
+	}
+	if elsewhere() {
+		return true
 	}
 	switch d.Decision {
 	case phone.Approve:
@@ -261,6 +305,9 @@ func (b *phoneBridge) handle(k string, f *phoneForward, d phone.Decision) bool {
 		err = b.run(f.q.deviceArgs(d.Choice, file), "")
 		os.Remove(file)
 		if err != nil {
+			if elsewhere() {
+				return true
+			}
 			// A transient failure: a fresh card (new nonce) goes out next tick.
 			delete(b.fwd, k)
 			note("approve failed: " + err.Error())
@@ -269,6 +316,9 @@ func (b *phoneBridge) handle(k string, f *phoneForward, d phone.Decision) bool {
 		note("approved " + d.Choice)
 	case phone.Deny:
 		if err := b.run(f.q.rejectArgs, ""); err != nil {
+			if elsewhere() {
+				return true
+			}
 			delete(b.fwd, k)
 			note("reject failed: " + err.Error())
 			return false
@@ -280,6 +330,22 @@ func (b *phoneBridge) handle(k string, f *phoneForward, d phone.Decision) bool {
 	return true
 }
 
+// forwardsTo says whether p takes this admin's cards.
+func (b *phoneBridge) forwardsTo(p vault.Phone, adminPub []byte) bool {
+	if p.PairedBy == "" {
+		return !b.strict
+	}
+	return strings.EqualFold(p.PairedBy, hex.EncodeToString(adminPub))
+}
+
+// tag adds via= to an audit event's extra fields.
+func (b *phoneBridge) tag(m map[string]string) map[string]string {
+	if b.via != "" {
+		m["via"] = b.via
+	}
+	return m
+}
+
 // drop forgets a forward and, unless the relay already dropped it,
 // cancels the item (best effort).
 func (b *phoneBridge) drop(ctx context.Context, k string, f *phoneForward) {
@@ -289,6 +355,9 @@ func (b *phoneBridge) drop(ctx context.Context, k string, f *phoneForward) {
 	}
 	_ = phone.NewRelay(f.phone.RelayURL).DeleteItem(ctx, f.itemID, f.phone.InboxToken)
 }
+
+// reachable is how many phones the last sync could forward to (strict).
+func (b *phoneBridge) reachable() int { return int(b.eligible.Load()) }
 
 // status is the last phone outcome, for `dop admin status`.
 func (b *phoneBridge) status() string {

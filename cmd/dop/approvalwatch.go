@@ -46,7 +46,13 @@ type approvalWatcher struct {
 	closeEvery time.Duration        // while a dialog is up, how often to check it was answered elsewhere
 	report     func(string)         // what `dop admin status` shows for the watcher
 	phone      *phoneBridge         // forwards questions to paired phones; nil = off
-	tally      struct {
+	// phoneOnly (approver host, dop-jhc): no dialog, no notification —
+	// questions only go to the paired phones and only their signed
+	// answers act.
+	phoneOnly bool
+	// ticked, when set, hears each tick's open-question count.
+	ticked func(pending int)
+	tally  struct {
 		asked int
 		last  string
 	}
@@ -95,6 +101,10 @@ func newApprovalWatcher(paths *config.Paths) *approvalWatcher {
 		return nil
 	}
 	w.phone = newPhoneBridge(paths, func(args []string, stdin string) error { return w.run(args, stdin) })
+	// Before acting on a phone's answer: pull, and drop a question that
+	// was answered elsewhere meanwhile (no double approve, no re-forward
+	// from a stale clone).
+	w.phone.recheck = func(id string) bool { w.pull(); return w.open(id) }
 	return w
 }
 
@@ -211,6 +221,12 @@ func (w *approvalWatcher) tick() {
 		qs = w.scan()
 	}
 	defer w.status(len(qs))
+	if w.ticked != nil {
+		w.ticked(len(qs))
+	}
+	if w.phoneOnly {
+		return
+	}
 	for _, q := range qs {
 		if w.seen[q.id] {
 			continue
@@ -319,6 +335,12 @@ func (w *approvalWatcher) status(pending int) {
 		return
 	}
 	s := fmt.Sprintf("on · checked %s · %d pending · %d dialog(s) shown", time.Now().Format("15:04:05"), pending, w.tally.asked)
+	if w.phoneOnly {
+		s = fmt.Sprintf("on (approver host: phones only) · checked %s · %d pending", time.Now().Format("15:04:05"), pending)
+		if w.phone != nil {
+			s += fmt.Sprintf(" · %d phone(s) paired by this admin", w.phone.reachable())
+		}
+	}
 	if w.tally.last != "" {
 		s += " · last: " + w.tally.last
 	}

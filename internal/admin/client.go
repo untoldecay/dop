@@ -43,6 +43,9 @@ func (c *Client) call(req Request) (Response, error) {
 		return Response{}, err
 	}
 	defer conn.Close()
+	if req.Ticket == "" {
+		req.Ticket = processTicket()
+	}
 	if err := WriteMessage(conn, req); err != nil {
 		return Response{}, err
 	}

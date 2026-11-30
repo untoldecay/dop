@@ -387,9 +387,14 @@ func endSessionWhenBinaryChanges(sock string) {
 func runAdminLogout(args []string) int {
 	paths, _ := config.Resolve()
 	client := admin.NewClient(admin.SockPath(paths))
-	if _, err := client.Status(); err != nil { // stop a locked daemon too
+	st, err := client.Status()
+	if err != nil { // stop a locked daemon too
 		fmt.Fprintln(os.Stderr, "dop admin logout: no active session")
 		return 0
+	}
+	if st.HostMode {
+		fmt.Fprintln(os.Stderr, "dop admin logout: this is an approver host session — stop `dop approver-host run` (Ctrl-C / SIGTERM / stop the container)")
+		return 1
 	}
 	if err := client.Logout(); err != nil {
 		fmt.Fprintf(os.Stderr, "dop admin logout: %v\n", err)
@@ -426,6 +431,9 @@ func runAdminStatus(args []string) int {
 	fmt.Printf("  version:          %s\n", versionString())
 	if st.Version != "" && st.Version != version.Short() {
 		fmt.Printf("  daemon version:   %s  (logout + login to update it)\n", st.Version)
+	}
+	if st.HostMode {
+		fmt.Println("  approver host:    yes — approves only phone-signed lease requests and remote claims")
 	}
 	if st.Watcher != "" {
 		fmt.Printf("  approval dialogs: %s\n", st.Watcher)

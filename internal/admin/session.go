@@ -78,6 +78,12 @@ type Session struct {
 	// prompt is the dialog (nil = approvalprompt.AskCard).
 	phones PhoneForwarder
 	prompt func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
+
+	// dop-jhc — approver host mode (hostmode.go): key ops need a ticket
+	// this process issued; everything else is refused.
+	hostMode   bool
+	hostTicket string
+	tickets    map[string]time.Time
 }
 
 // SessionOpts configures StartSession.
@@ -90,6 +96,9 @@ type SessionOpts struct {
 	NowFn    func() time.Time
 	// Prompt replaces the native dialog (tests). nil = approvalprompt.AskCard.
 	Prompt func(context.Context, approvalprompt.Question) (approvalprompt.Result, error)
+	// HostMode (dop-jhc) starts an approver host session (hostmode.go)
+	// from the first request on.
+	HostMode bool
 }
 
 // StartSession creates the unix socket, begins accepting connections, and
@@ -143,6 +152,9 @@ func StartSession(opts SessionOpts) (*Session, error) {
 		done:          make(chan struct{}),
 		nowFn:         opts.NowFn,
 		prompt:        opts.Prompt,
+	}
+	if opts.HostMode {
+		s.hostMode, s.hostTicket, s.tickets = true, newTicket(), map[string]time.Time{}
 	}
 	go s.acceptLoop()
 	go s.ttlLoop()
@@ -242,6 +254,9 @@ func (s *Session) handleConn(conn net.Conn) {
 }
 
 func (s *Session) dispatch(req Request) Response {
+	if why := s.hostRefusal(req); why != "" {
+		return Response{Error: why}
+	}
 	switch req.Op {
 	case OpStatus:
 		return s.opStatus()
@@ -313,6 +328,7 @@ func (s *Session) opStatus() Response {
 		LastActivityUnix: s.lastActivity.Unix(),
 		Version:          version.Short(),
 		Watcher:          s.watcherState,
+		HostMode:         s.hostMode,
 	})
 	return okResp(data)
 }
