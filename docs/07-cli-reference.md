@@ -12,6 +12,7 @@ Every `dop` command, grouped by what you're trying to do. Bare `dop` launches th
 - [Tokens](#tokens-bearers) — `issue`, `list`, `show`, `revoke`, `prune`, `repin`, `reseal`, `add-grant`, `remove-grant`, `rotate`
 - [Claim + approval](#claim--approval) — `claim`, `pending`, `approve`, `reject`, `approve-remote`
 - [Phone approver](#phone-approver) — `phone pair`, `phone list`, `phone remove`, `phone test`
+- [Approver host](#approver-host) — `approver-host run`, `set-passphrase`, `check`, `status`
 - [Agent keys](#agent-keys) — `list`, `info`, `migrate`, `sweep`, `delete`
 - [Execution plane](#execution-plane) — `exec`, `whoami`, `env`
 - [Team](#team) — `invite`, `add-key`, `list`, `remove`
@@ -729,6 +730,53 @@ Sends a `test` card (to every paired phone when none is named), waits for the an
 
 ---
 
+## Approver host
+
+An always-on server that acts as one more admin machine with **its own identity** and approves lease requests and remote claims only with a decision signed on a phone it paired — so the phone can approve while the Mac is off. Setup, what its session can and cannot do, and what someone who takes the host gets: [Approver host](09-approver-host.md). Packaging (container, Cloudron): `deploy/approver-host/`.
+
+### `dop approver-host run`
+
+```
+dop approver-host run [--passphrase-file F] [--health-addr ADDR] [--interval 5s] [--wait]
+```
+
+Unlocks the admin key from the passphrase file (regular file owned by this user, mode `0600` / `0400`, else refused), starts the admin session in host mode with no idle timeout, and in the foreground: every `--interval` pulls the vault (and pushes anything left unpushed), forwards open lease requests and remote claims to the phones whose `paired_by` is this host's key, polls the relay, and on a verified answer pulls again, checks the question is still open, then runs `approve-remote --device-decision` (approve) or `--reject` (deny). A question answered elsewhere meanwhile is settled, its card withdrawn, nothing approved. No dialog, no notification, no passphrase approval, on any platform.
+
+The host-mode session serves `sign` / `decrypt_vault` / `encrypt_vault` only to callers holding a ticket the run process issued (its own watcher; one `approve-remote` child per verified answer, ticket on an inherited pipe, revoked on exit), refuses everything else (`unwrap_portable`, local approvals, trust caches, `set_ttl`, `logout`), and every admin command on the host fails with `this machine's admin session is an approver host …`. Audit: `via: approver-host`. Stop with Ctrl-C / `SIGTERM`.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--passphrase-file` | `DOP_APPROVER_PASSPHRASE_FILE`, else `<dop home>/approver-host.passphrase` | The admin login passphrase, first line. |
+| `--health-addr` | `DOP_APPROVER_HEALTH_ADDR`, else off | Serve `GET /healthz`: state, session unlocked, host mode, watcher on/off, phones paired by this host, pending count, last check / pull. No secret, no subject. `503` when the session is gone or the watcher stalled. |
+| `--interval` | `DOP_APPROVER_INTERVAL`, else `5s` | Pull / poll / forward cadence (min 1 s). |
+| `--wait` | `DOP_APPROVER_WAIT=1` | Until setup is done (key, vault clone, no setup session running, passphrase file), serve the health endpoint with `"state":"setup"` and the missing step and check every 5 s, instead of exiting. |
+
+### `dop approver-host set-passphrase`
+
+```
+dop approver-host set-passphrase [--passphrase-file F] [--passphrase-stdin]
+```
+
+Asks the admin passphrase, checks that it unlocks this machine's admin key, writes it to the passphrase file with mode `0600` (atomically). The last setup step; a `run --wait` starts on it.
+
+### `dop approver-host check`
+
+```
+dop approver-host check [--passphrase-file F]
+```
+
+Checks the setup without starting a session: admin key, vault clone and its remote host, the passphrase file (mode, unlocks the key), that this admin decrypts the vault, the phones paired by this admin, and that no normal admin session is running. Prints no secret; exit 1 on any problem.
+
+### `dop approver-host status`
+
+```
+dop approver-host status [--json]
+```
+
+What the running host session reports: admin pubkey, the watcher line, start time, version. Exit 1 when no host session runs here.
+
+---
+
 ## Agent keys
 
 Per-bearer key material. On macOS, new keys land in the Secure Enclave (any build — the key stays in the chip, DOP keeps its handle in `agent-keys/<lookup>.se`); without one (Linux, CI, Macs without the chip) they're P-256 files. `--key-type ed25519` still makes a legacy file key.
@@ -978,6 +1026,10 @@ dop credential-helper remove --host <H>
 | `DOP_PHONE_RELAY` | — | Relay for `dop phone pair` when `--relay` isn't given (else the `phone_relay` preference in `tui-prefs.yaml`). |
 | `DOP_NO_PHONE` | — | `1` in the session daemon's environment: no question — remote (the approval watcher) or local (the `dop use` / `dop claim` dialog) — goes to paired phones. |
 | `DOP_PHONE_LOCAL_WAIT` | `5m` (or `phone_local_wait`) | In the session daemon's environment: how long a local question (`dop use`, `dop claim`) stays open for paired phones after the dialog gave up. A duration or seconds; at most 30m; `0` = as long as the dialog. |
+| `DOP_APPROVER_PASSPHRASE_FILE` | `<dop home>/approver-host.passphrase` | `dop approver-host`: the admin passphrase file (mode `0600`). |
+| `DOP_APPROVER_HEALTH_ADDR` | — | `dop approver-host run`: serve `GET /healthz` on this address. |
+| `DOP_APPROVER_INTERVAL` | `5s` | `dop approver-host run`: pull / poll / forward cadence. |
+| `DOP_APPROVER_WAIT` | — | `1`: `dop approver-host run --wait`. |
 | `DOP_PHONE_VAULT_LABEL` | host name | The name the phone shows for this Mac / vault on pairing and on every card. |
 | `DOP_ADMIN_TTL` | `15m` | Admin session idle timeout. |
 | `DOP_ADMIN_MAX_TTL` | `60m` | Admin session absolute timeout. |

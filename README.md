@@ -113,6 +113,6 @@ named slice of it ("read Notion"), a **bearer** is the pass an agent holds.
 - [Teams](docs/02-teams.md) — sharing, invites, a lost laptop
 - [Agents & tools](docs/03-agentic-hubs.md) — Claude Code, Codex, Cursor, shared rooms
 - [Agent keys, machine by machine](docs/04-secure-elements.md) · [What DOP protects (and doesn't)](docs/05-threat-model.md)
-- [Servers & CI](docs/06-ci-headless.md) · [Every command](docs/07-cli-reference.md) · [Recipes](docs/RECIPES.md)
+- [Servers & CI](docs/06-ci-headless.md) · [Approver host](docs/09-approver-host.md) · [Every command](docs/07-cli-reference.md) · [Recipes](docs/RECIPES.md)
 
 Updates: `dop update` (or More › Update in the app) · [Release notes](https://github.com/untoldecay/dop/releases)

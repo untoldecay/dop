@@ -1,0 +1,16 @@
+{
+  "manifestVersion": 2,
+  "id": "com.example.dop.approverhost",
+  "title": "DOP Approver Host",
+  "author": "dop contributors",
+  "description": "An always-on dop admin machine that approves lease requests and remote claims only with a decision signed on a paired phone, so the phone can approve while the operator's Mac is off. It holds its own admin identity: read deploy/approver-host/README.md and docs/09-approver-host.md before installing.",
+  "tagline": "phone-signed dop approvals without the Mac",
+  "version": "0.1.0",
+  "healthCheckPath": "/healthz",
+  "httpPort": 8000,
+  "addons": {
+    "localstorage": {}
+  },
+  "memoryLimit": 268435456,
+  "minBoxVersion": "7.0.0"
+}
