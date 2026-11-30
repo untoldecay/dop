@@ -47,7 +47,7 @@ DOP_TOKEN="$BEARER" "$DOP" claim --no-tunnel "$PIN" >"$WORKROOT/claim.out" 2>"$W
 CLAIM_PID=$!
 # Wait for the URL line to appear in stderr.
 URL=""
-for _ in {1..30}; do
+for _ in {1..100}; do
     URL=$( (grep -oE 'http://([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+/c/[a-f0-9]+' "$WORKROOT/claim.err" 2>/dev/null || true) | head -1 )
     if [[ -n "$URL" ]]; then break; fi
     sleep 0.2

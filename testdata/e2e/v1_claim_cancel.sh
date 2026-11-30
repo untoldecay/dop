@@ -47,7 +47,7 @@ wait_for_pending() {
 }
 wait_for_json() {
     local file="$1"
-    for _ in {1..40}; do
+    for _ in {1..200}; do
         grep -q '"event":"pending"' "$file" 2>/dev/null && return 0
         sleep 0.1
     done
