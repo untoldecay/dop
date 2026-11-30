@@ -13,11 +13,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+
+	"github.com/fray/dop/internal/approvalcard"
 )
 
 type Request struct {
 	Op   string          `json:"op"`
 	Data json.RawMessage `json:"data,omitempty"`
+	// Ticket (dop-jhc) — an approver host session serves key ops only
+	// with a ticket it issued (hostmode.go). Empty everywhere else.
+	Ticket string `json:"ticket,omitempty"`
 }
 
 type Response struct {
@@ -45,6 +50,8 @@ const (
 	// as the LOCAL fast-path; they fall back to the tunnel+phone flow
 	// when the daemon isn't reachable or the popup times out.
 	OpApprovalPopup = "approval_popup"
+	// dop-1rj — would a local question also reach a paired phone?
+	OpApprovalPhones = "approval_phones"
 	// v1.14.0-rc6 — shell-trust cache for the eval/pipe pattern. rc6i
 	// supersedes this with OpTrustContext (richer context + metadata +
 	// idle TTL). OpShellTrust retained for one release cycle so an
@@ -79,6 +86,9 @@ type StatusResp struct {
 	// Watcher says whether the daemon puts up native dialogs for remote
 	// requests: "on", or "off: <reason>".
 	Watcher string `json:"watcher,omitempty"`
+	// HostMode (dop-jhc): a `dop approver-host run` session — it only
+	// approves phone-signed requests and refuses every other op.
+	HostMode bool `json:"host_mode,omitempty"`
 }
 
 // SetTTLReq is the payload of an `OpSetTTL` request. Response is plain ok.
@@ -144,6 +154,23 @@ type ApprovalPopupReq struct {
 	PromptText string `json:"prompt_text"`
 	// TimeoutMs bounds the dialog's wait. 0 → daemon default (60s).
 	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// Card (dop-1rj, optional) is the full question — who asks, the
+	// code to compare — for the copy that goes to paired phones. Kind
+	// and Subject above still win. An older daemon ignores it.
+	Card *approvalcard.Card `json:"card,omitempty"`
+}
+
+// ApprovalPhonesReq asks whether an approval_popup of this kind would
+// also go to paired phones (dop-1rj).
+type ApprovalPhonesReq struct {
+	Kind      string `json:"kind"`
+	TimeoutMs int    `json:"timeout_ms,omitempty"` // the dialog's
+}
+
+// ApprovalPhonesResp — WaitMs is how long the question would stay open
+// for the phones; 0 = no phone would be asked.
+type ApprovalPhonesResp struct {
+	WaitMs int64 `json:"wait_ms"`
 }
 
 // ShellTrustReq — v1.14.0-rc6. Legacy shape; retained for one release
@@ -213,6 +240,10 @@ type TrustContextResp struct {
 type ApprovalPopupResp struct {
 	Decision string `json:"decision"` // "approved" | "denied" | "timeout" | "unsupported"
 	Reason   string `json:"reason,omitempty"`
+	// Via is "phone" when a paired phone's verified signature decided
+	// (dop-1rj), "" for the dialog. DeviceID names the phone.
+	Via      string `json:"via,omitempty"`
+	DeviceID string `json:"device_id,omitempty"`
 }
 
 // --- Wire helpers ---

@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/term"
@@ -232,12 +233,26 @@ func Guard(req Request) error {
 	// settings view, stored in userprefs. Falls back to the 60s default
 	// when prefs are absent or carry an invalid value.
 	timeout := userprefs.Load(req.Paths).ApprovalTimeout()
-	decision, reason, err := req.Client.ApprovalPopup(
-		string(req.Kind),
-		req.Subject,
-		prompt,
-		timeout,
-	)
+	// dop-1rj — the card also goes to paired phones for the surfaces the
+	// daemon allows there (dop use); their signed answer stands in for
+	// the passphrase and closes the dialog.
+	phoneCard := card
+	phoneCard.Where = tctx.Describe()
+	if wait := req.Client.PhoneWait(string(req.Kind), timeout); wait > 0 {
+		fmt.Fprintf(os.Stderr, "dop %s: waiting for approval on the Mac or a paired phone (up to %s)\n", strings.Fields(shortCmd(req.Kind))[0], approvalcard.Human(wait))
+	}
+	resp, err := req.Client.AskApproval(admin.ApprovalPopupReq{
+		Kind:       string(req.Kind),
+		Subject:    req.Subject,
+		PromptText: prompt,
+		TimeoutMs:  int(timeout.Milliseconds()),
+		Card:       &phoneCard,
+	})
+	decision, reason := resp.Decision, resp.Reason
+	localChannel := "local"
+	if resp.Via == "phone" {
+		localChannel = "phone_device"
+	}
 	// Decide whether to fall back to tunnel+phone.
 	// - err from daemon RPC → unreachable, try fallback
 	// - decision "timeout" → local popup timed out, try fallback
@@ -317,8 +332,11 @@ func Guard(req Request) error {
 		audit.Append(req.Paths, audit.Event{
 			Kind:    audit.EventPrintApprovalGranted,
 			Subject: req.Subject,
-			Extra:   map[string]string{"surface": string(req.Kind), "channel": "local"},
+			Extra:   map[string]string{"surface": string(req.Kind), "channel": localChannel, "device_id": resp.DeviceID},
 		})
+		if resp.Via == "phone" {
+			fmt.Fprintf(os.Stderr, "dop %s: approved on a paired phone.\n", req.Kind)
+		}
 		// rc6i — mark this trust context so subsequent invocations from
 		// the same session context skip the popup within the idle TTL.
 		if !isTTY && evalPatternSurface && req.Client != nil {
@@ -326,14 +344,18 @@ func Guard(req Request) error {
 		}
 		return nil
 	case "denied":
-		fmt.Fprintf(os.Stderr, "dop %s: approval denied.\n", req.Kind)
+		if resp.Via == "phone" {
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied on a paired phone.\n", req.Kind)
+		} else {
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied.\n", req.Kind)
+		}
 		if reason != "" {
 			fmt.Fprintf(os.Stderr, "  reason: %s\n", reason)
 		}
 		audit.Append(req.Paths, audit.Event{
 			Kind:    audit.EventPrintApprovalDenied,
 			Subject: req.Subject,
-			Extra:   map[string]string{"surface": string(req.Kind), "reason": reason},
+			Extra:   map[string]string{"surface": string(req.Kind), "reason": reason, "channel": localChannel},
 		})
 		return ErrRefused
 	default:

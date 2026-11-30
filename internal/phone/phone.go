@@ -42,6 +42,10 @@ const (
 	KindLease       = "lease"
 	KindRemoteClaim = "remote-claim"
 	KindTest        = "test"
+	// Local questions (dop-1rj) reuse the approval card kinds; the app
+	// renders a kind it doesn't know generically.
+	KindClaim       = "claim"
+	KindPrintBearer = "print-bearer"
 
 	RiskRoutine = "routine"
 	RiskAmber   = "amber"

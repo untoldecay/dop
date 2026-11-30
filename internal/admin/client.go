@@ -43,6 +43,9 @@ func (c *Client) call(req Request) (Response, error) {
 		return Response{}, err
 	}
 	defer conn.Close()
+	if req.Ticket == "" {
+		req.Ticket = processTicket()
+	}
 	if err := WriteMessage(conn, req); err != nil {
 		return Response{}, err
 	}
@@ -161,21 +164,39 @@ func (c *Client) UnwrapPortable(ciphertextB64 string) ([]byte, error) {
 // PromptText (optional) is the human-readable body; the daemon
 // synthesizes a default when empty.
 func (c *Client) ApprovalPopup(kind, subject, promptText string, timeout time.Duration) (string, string, error) {
-	req, _ := json.Marshal(ApprovalPopupReq{
-		Kind:       kind,
-		Subject:    subject,
-		PromptText: promptText,
-		TimeoutMs:  int(timeout.Milliseconds()),
-	})
-	resp, err := c.call(Request{Op: OpApprovalPopup, Data: req})
+	r, err := c.AskApproval(ApprovalPopupReq{Kind: kind, Subject: subject, PromptText: promptText, TimeoutMs: int(timeout.Milliseconds())})
+	return r.Decision, r.Reason, err
+}
+
+// AskApproval is ApprovalPopup with the whole request and the whole
+// verdict: the card for paired phones goes in, Via / DeviceID (who
+// decided) come back (dop-1rj).
+func (c *Client) AskApproval(req ApprovalPopupReq) (ApprovalPopupResp, error) {
+	data, _ := json.Marshal(req)
+	resp, err := c.call(Request{Op: OpApprovalPopup, Data: data})
 	if err != nil {
-		return "", "", err
+		return ApprovalPopupResp{}, err
 	}
 	var r ApprovalPopupResp
 	if err := json.Unmarshal(resp.Data, &r); err != nil {
-		return "", "", err
+		return ApprovalPopupResp{}, err
 	}
-	return r.Decision, r.Reason, nil
+	return r, nil
+}
+
+// PhoneWait says how long an approval of this kind would stay open
+// for paired phones (0 = none would be asked, or an older daemon).
+func (c *Client) PhoneWait(kind string, dialog time.Duration) time.Duration {
+	data, _ := json.Marshal(ApprovalPhonesReq{Kind: kind, TimeoutMs: int(dialog.Milliseconds())})
+	resp, err := c.call(Request{Op: OpApprovalPhones, Data: data})
+	if err != nil {
+		return 0
+	}
+	var r ApprovalPhonesResp
+	if json.Unmarshal(resp.Data, &r) != nil {
+		return 0
+	}
+	return time.Duration(r.WaitMs) * time.Millisecond
 }
 
 // ShellTrustCheck — v1.14.0-rc6. Asks the daemon whether the current

@@ -1096,6 +1096,9 @@ func requireAdminSession(paths *config.Paths) (*admin.Client, error) {
 		}
 		return nil, fmt.Errorf("no active admin session — run `dop admin login` first")
 	}
+	if err := approverHostGuard(client); err != nil {
+		return nil, err
+	}
 	warnStaleDaemon(client)
 	return client, nil
 }
@@ -1142,6 +1145,9 @@ func warnStaleDaemon(client *admin.Client) {
 func requireAdminSessionOrUnlock(paths *config.Paths, titleHint string) (*admin.Client, error) {
 	client := admin.NewClient(admin.SockPath(paths))
 	if client.SessionActive() {
+		if err := approverHostGuard(client); err != nil {
+			return nil, err
+		}
 		return client, nil
 	}
 	if !admin.KeyFileExists(paths) {

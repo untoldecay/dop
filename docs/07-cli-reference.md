@@ -12,6 +12,7 @@ Every `dop` command, grouped by what you're trying to do. Bare `dop` launches th
 - [Tokens](#tokens-bearers) — `issue`, `list`, `show`, `revoke`, `prune`, `repin`, `reseal`, `add-grant`, `remove-grant`, `rotate`
 - [Claim + approval](#claim--approval) — `claim`, `pending`, `approve`, `reject`, `approve-remote`
 - [Phone approver](#phone-approver) — `phone pair`, `phone list`, `phone remove`, `phone test`
+- [Approver host](#approver-host) — `approver-host run`, `set-passphrase`, `check`, `status`
 - [Agent keys](#agent-keys) — `list`, `info`, `migrate`, `sweep`, `delete`
 - [Execution plane](#execution-plane) — `exec`, `whoami`, `env`
 - [Team](#team) — `invite`, `add-key`, `list`, `remove`
@@ -682,11 +683,13 @@ dop approve-remote --list
 
 ## Phone approver
 
-An iPhone running DOP can answer lease requests and remote claims. The approval watcher seals each open question to every paired phone and posts it to the phone's relay inbox; the phone shows it, you approve with Face ID, the phone signs the answer, and the watcher runs `approve-remote --device-decision` with it. The Mac still executes with the admin key; the session must be unlocked. The native dialog, the TUI and the passphrase keep working — the first answer wins, and a card answered elsewhere is taken back from the relay.
+An iPhone running DOP can answer lease requests and remote claims, and the daemon's local questions (below). The approval watcher seals each open question to every paired phone and posts it to the phone's relay inbox; the phone shows it, you approve with Face ID, the phone signs the answer, and the watcher runs `approve-remote --device-decision` with it. The Mac still executes with the admin key; the session must be unlocked. The native dialog, the TUI and the passphrase keep working — the first answer wins, and a card answered elsewhere is taken back from the relay.
 
 A phone's signature stands in for the approval passphrase only because pairing the phone took that passphrase. Every card is signed with the admin's key (inside the session daemon); the phone learns that key from the pairing QR and drops any card it did not sign, so whoever holds the inbox token (the relay included) cannot slip in a fake question. The relay never sees a question or the keys and cannot forge an answer. A phone trusts the admin that paired it: another admin's Mac doesn't forward to it. Phones live in the encrypted vault (`phones:`); an older dop build that saves the vault drops them.
 
-`DOP_NO_PHONE=1` (in the daemon's environment) stops the forwarding. Audit events: `phone_paired`, `phone_removed`, `phone_forwarded`, `phone_decision` (`dop watch --filter phone_decision`).
+**Local questions too.** When the session daemon asks at the Mac itself — the dialog behind `dop use <subject>` (a local agent getting its bearer, which also opens the trust context for the next calls) and behind a local `dop claim` — the same question goes to every phone this admin paired, in parallel with the dialog. The card uses the dialog's kind (`print-bearer`, red, for `dop use`; `claim` for a claim, with the SAS in the *who* line). A phone in a pocket needs longer than the dialog, so the question stays open for the phones for 5 minutes (the `phone_local_wait` preference, in seconds, in `tui-prefs.yaml`; `DOP_PHONE_LOCAL_WAIT` overrides it, e.g. `2m` or `120`; at most 30m, `0` = only as long as the dialog), and the card expires then. The asking command says so on stderr: `waiting for approval on the Mac or a paired phone (up to 5m)`. First answer wins: a phone's verified approve or deny decides exactly as the dialog's buttons would and closes the dialog; an answer at the dialog wins at once and takes the card back from the relay. A dialog that times out unanswered does not end the question while a phone card is open; only when the phone window ends does the old timeout path follow (the print guard's tunnel fallback, the claim page). With no phone paired the timing is the dialog's, as before. The daemon checks the answer itself before acting on it — paired key in the vault, signature, the card's request id and fresh nonce, no stray choice, `decided_at` inside the card's window — and uses each answer once; a bad one is logged and ignored, and the dialog still decides. Without a dialog (`DOP_NO_POPUP=1`, no GUI) the phones alone may answer until the phone window ends, then the usual fallback follows. `dop env` (keys into a transcript), the bearer + PIN printed by `dop token issue` and `dop claim`'s export line stay at the dialog with the typed passphrase: nothing on the remote path hands those out on a phone tap. The output says `approved on a paired phone` / `denied on a paired phone`; the grant is audited with `channel: phone_device`.
+
+`DOP_NO_PHONE=1` (in the daemon's environment) stops the forwarding, remote and local. Audit events: `phone_paired`, `phone_removed`, `phone_forwarded`, `phone_decision` (`dop watch --filter phone_decision`; local questions carry `surface: local`).
 
 ### `dop phone pair`
 
@@ -724,6 +727,53 @@ dop phone test [<id|name>] [--wait 5m]
 ```
 
 Sends a `test` card (to every paired phone when none is named), waits for the answer, verifies it and prints the result. Nothing is approved.
+
+---
+
+## Approver host
+
+An always-on server that acts as one more admin machine with **its own identity** and approves lease requests and remote claims only with a decision signed on a phone it paired — so the phone can approve while the Mac is off. Setup, what its session can and cannot do, and what someone who takes the host gets: [Approver host](09-approver-host.md). Packaging (container, Cloudron): `deploy/approver-host/`.
+
+### `dop approver-host run`
+
+```
+dop approver-host run [--passphrase-file F] [--health-addr ADDR] [--interval 5s] [--wait]
+```
+
+Unlocks the admin key from the passphrase file (regular file owned by this user, mode `0600` / `0400`, else refused), starts the admin session in host mode with no idle timeout, and in the foreground: every `--interval` pulls the vault (and pushes anything left unpushed), forwards open lease requests and remote claims to the phones whose `paired_by` is this host's key, polls the relay, and on a verified answer pulls again, checks the question is still open, then runs `approve-remote --device-decision` (approve) or `--reject` (deny). A question answered elsewhere meanwhile is settled, its card withdrawn, nothing approved. No dialog, no notification, no passphrase approval, on any platform.
+
+The host-mode session serves `sign` / `decrypt_vault` / `encrypt_vault` only to callers holding a ticket the run process issued (its own watcher; one `approve-remote` child per verified answer, ticket on an inherited pipe, revoked on exit), refuses everything else (`unwrap_portable`, local approvals, trust caches, `set_ttl`, `logout`), and every admin command on the host fails with `this machine's admin session is an approver host …`. Audit: `via: approver-host`. Stop with Ctrl-C / `SIGTERM`.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--passphrase-file` | `DOP_APPROVER_PASSPHRASE_FILE`, else `<dop home>/approver-host.passphrase` | The admin login passphrase, first line. |
+| `--health-addr` | `DOP_APPROVER_HEALTH_ADDR`, else off | Serve `GET /healthz`: state, session unlocked, host mode, watcher on/off, phones paired by this host, pending count, last check / pull. No secret, no subject. `503` when the session is gone or the watcher stalled. |
+| `--interval` | `DOP_APPROVER_INTERVAL`, else `5s` | Pull / poll / forward cadence (min 1 s). |
+| `--wait` | `DOP_APPROVER_WAIT=1` | Until setup is done (key, vault clone, no setup session running, passphrase file), serve the health endpoint with `"state":"setup"` and the missing step and check every 5 s, instead of exiting. |
+
+### `dop approver-host set-passphrase`
+
+```
+dop approver-host set-passphrase [--passphrase-file F] [--passphrase-stdin]
+```
+
+Asks the admin passphrase, checks that it unlocks this machine's admin key, writes it to the passphrase file with mode `0600` (atomically). The last setup step; a `run --wait` starts on it.
+
+### `dop approver-host check`
+
+```
+dop approver-host check [--passphrase-file F]
+```
+
+Checks the setup without starting a session: admin key, vault clone and its remote host, the passphrase file (mode, unlocks the key), that this admin decrypts the vault, the phones paired by this admin, and that no normal admin session is running. Prints no secret; exit 1 on any problem.
+
+### `dop approver-host status`
+
+```
+dop approver-host status [--json]
+```
+
+What the running host session reports: admin pubkey, the watcher line, start time, version. Exit 1 when no host session runs here.
 
 ---
 
@@ -974,7 +1024,12 @@ dop credential-helper remove --host <H>
 | `DOP_VAULT` | — | Override the vault path. |
 | `DOP_NO_TUI` | — | `1` makes bare `dop` print usage instead of launching the TUI. |
 | `DOP_PHONE_RELAY` | — | Relay for `dop phone pair` when `--relay` isn't given (else the `phone_relay` preference in `tui-prefs.yaml`). |
-| `DOP_NO_PHONE` | — | `1` in the session daemon's environment: the approval watcher doesn't forward questions to paired phones. |
+| `DOP_NO_PHONE` | — | `1` in the session daemon's environment: no question — remote (the approval watcher) or local (the `dop use` / `dop claim` dialog) — goes to paired phones. |
+| `DOP_PHONE_LOCAL_WAIT` | `5m` (or `phone_local_wait`) | In the session daemon's environment: how long a local question (`dop use`, `dop claim`) stays open for paired phones after the dialog gave up. A duration or seconds; at most 30m; `0` = as long as the dialog. |
+| `DOP_APPROVER_PASSPHRASE_FILE` | `<dop home>/approver-host.passphrase` | `dop approver-host`: the admin passphrase file (mode `0600`). |
+| `DOP_APPROVER_HEALTH_ADDR` | — | `dop approver-host run`: serve `GET /healthz` on this address. |
+| `DOP_APPROVER_INTERVAL` | `5s` | `dop approver-host run`: pull / poll / forward cadence. |
+| `DOP_APPROVER_WAIT` | — | `1`: `dop approver-host run --wait`. |
 | `DOP_PHONE_VAULT_LABEL` | host name | The name the phone shows for this Mac / vault on pairing and on every card. |
 | `DOP_ADMIN_TTL` | `15m` | Admin session idle timeout. |
 | `DOP_ADMIN_MAX_TTL` | `60m` | Admin session absolute timeout. |

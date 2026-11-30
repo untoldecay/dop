@@ -1,0 +1,11 @@
+# BuildKit reads this for deploy/approver-host/Dockerfile (context = repo root).
+.git
+_rules
+.beads
+dist
+docs
+skills
+testdata
+scripts
+*.test
+/dop

@@ -5,6 +5,7 @@
 //	fakephone pair --link L --state S [--name N]      pair as a new phone (prints the fingerprint)
 //	fakephone answer --state S --decision D [--choice C] [--wait 60s]
 //	                                                  answer the first open card in the inbox
+//	fakephone inbox --state S                         print the open cards: "<n> items" then one request id per line
 //	fakephone sign --state S --request-id R --decision D [--choice C] [--nonce N] [--at T] [--out F]
 //	                                                  sign a decision without the relay
 package main
@@ -134,6 +135,17 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		die("no card within %s", *wait)
+
+	case "inbox":
+		p, s := load(*statePath)
+		items, cards, err := phonetest.Client{Base: s.Relay}.Inbox(p)
+		if err != nil {
+			die("inbox: %v", err)
+		}
+		fmt.Println(len(items), "items")
+		for _, c := range cards {
+			fmt.Println(c.RequestID)
+		}
 
 	case "sign":
 		p, _ := load(*statePath)

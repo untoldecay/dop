@@ -729,7 +729,21 @@ func approveViaDialog(paths *config.Paths, client *admin.Client, rec pendingclai
 	card := approvalcard.Card{Kind: approvalcard.KindClaim, Subject: rec.Subject, Who: "agent key " + short(rec.Pubkey),
 		Code: rec.SAS, Expires: rec.ExpiresAt}
 	body := card.Body() + "\n\n" + approvalcard.Passphrase + ":"
-	decision, reason, perr := client.ApprovalPopup(string(approvalcard.KindClaim), rec.Subject, body, userprefs.Load(paths).ApprovalTimeout())
+	// The card rides along for paired phones (dop-1rj): they may answer
+	// the same question; the dialog closes when they do.
+	phoneCard := card
+	phoneCard.Where = phoneVaultLabel()
+	timeout := userprefs.Load(paths).ApprovalTimeout()
+	if wait := client.PhoneWait(string(approvalcard.KindClaim), timeout); wait > 0 {
+		fmt.Fprintf(os.Stderr, "dop claim: waiting for approval on the Mac or a paired phone (up to %s)\n", approvalcard.Human(wait))
+	}
+	resp, perr := client.AskApproval(admin.ApprovalPopupReq{Kind: string(approvalcard.KindClaim), Subject: rec.Subject, PromptText: body,
+		TimeoutMs: int(timeout.Milliseconds()), Card: &phoneCard})
+	decision, reason := resp.Decision, resp.Reason
+	surface := "dialog"
+	if resp.Via == "phone" {
+		surface = "phone"
+	}
 	switch {
 	case perr != nil || decision == "unsupported" || decision == "timeout":
 		fmt.Fprintln(os.Stderr, "dop claim: no dialog answered — the approval page follows (dop approve <SAS> works too).")
@@ -739,7 +753,7 @@ func approveViaDialog(paths *config.Paths, client *admin.Client, rec pendingclai
 			return true, serr
 		}
 		audit.Append(paths, audit.Event{Kind: audit.EventClaimApproved, Subject: rec.Subject, LookupID: rec.LookupID,
-			Extra: map[string]string{"sas": pendingclaim.NormalizeSAS(rec.SAS), "surface": "dialog"}})
+			Extra: map[string]string{"sas": pendingclaim.NormalizeSAS(rec.SAS), "surface": surface, "device_id": resp.DeviceID}})
 		return true, nil
 	case reason == "wrong_passphrase":
 		_, _, _ = pendingclaim.BumpFailure(paths, rec.LookupID)
@@ -748,8 +762,8 @@ func approveViaDialog(paths *config.Paths, client *admin.Client, rec pendingclai
 	default: // Deny
 		_ = pendingclaim.SetState(paths, rec.LookupID, pendingclaim.StateRejected)
 		audit.Append(paths, audit.Event{Kind: audit.EventClaimDenied, Subject: rec.Subject, LookupID: rec.LookupID,
-			Extra: map[string]string{"reason": "rejected", "surface": "dialog"}})
-		return true, errors.New("claim rejected in the dialog")
+			Extra: map[string]string{"reason": "rejected", "surface": surface, "device_id": resp.DeviceID}})
+		return true, errors.New("claim rejected in the " + surface)
 	}
 }
 
