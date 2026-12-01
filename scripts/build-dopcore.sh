@@ -12,14 +12,16 @@ MOBILE_VERSION="${MOBILE_VERSION:-v0.0.0-20261117202452-47699113848a}"
 export PATH="$(go env GOPATH)/bin:$PATH"
 command -v gomobile >/dev/null || go install "golang.org/x/mobile/cmd/gomobile@$MOBILE_VERSION"
 command -v gobind >/dev/null || go install "golang.org/x/mobile/cmd/gobind@$MOBILE_VERSION"
+# Before go get touches go.mod, or every build reads as -dirty.
+VERSION="$(git describe --tags --always --dirty)"
+COMMIT="$(git rev-parse --short HEAD)"
 BK=$(mktemp -d)
 cp go.mod go.sum "$BK/"
 trap 'cp "$BK/go.mod" "$BK/go.sum" . ; rm -rf "$BK"' EXIT
 go get "golang.org/x/mobile/bind@$MOBILE_VERSION" >/dev/null 2>&1
-VERSION="$(git describe --tags --always --dirty)"
 mkdir -p "$OUT"
 rm -rf "$OUT/DopCore.xcframework"
 gomobile bind -target ios -iosversion 17.0 -trimpath \
-	-ldflags "-s -w -X github.com/fray/dop/internal/version.Version=$VERSION -X github.com/fray/dop/internal/version.Commit=$(git rev-parse --short HEAD)" \
+	-ldflags "-s -w -X github.com/fray/dop/internal/version.Version=$VERSION -X github.com/fray/dop/internal/version.Commit=$COMMIT" \
 	-o "$OUT/DopCore.xcframework" ./mobile/dopcore
 echo "built $OUT/DopCore.xcframework ($VERSION)"
