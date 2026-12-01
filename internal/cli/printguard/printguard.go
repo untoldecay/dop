@@ -191,7 +191,7 @@ func Guard(req Request) error {
 			return ErrRefused
 		}
 		if !ok {
-			fmt.Fprintf(os.Stderr, "dop %s: approval denied (wrong passphrase in DOP_APPROVAL_PASSPHRASE).\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied (wrong passphrase in DOP_APPROVAL_PASSPHRASE).\n", cmdName(req.Kind))
 			audit.Append(req.Paths, audit.Event{
 				Kind:    audit.EventPrintApprovalDenied,
 				Subject: req.Subject,
@@ -239,7 +239,7 @@ func Guard(req Request) error {
 	phoneCard := card
 	phoneCard.Where = tctx.Describe()
 	if wait := req.Client.PhoneWait(string(req.Kind), timeout); wait > 0 {
-		fmt.Fprintf(os.Stderr, "dop %s: waiting for approval on the Mac or a paired phone (up to %s)\n", strings.Fields(shortCmd(req.Kind))[0], approvalcard.Human(wait))
+		fmt.Fprintf(os.Stderr, "dop %s: waiting for approval on the Mac or a paired phone (up to %s)\n", cmdName(req.Kind), approvalcard.Human(wait))
 	}
 	resp, err := req.Client.AskApproval(admin.ApprovalPopupReq{
 		Kind:       string(req.Kind),
@@ -310,7 +310,7 @@ func Guard(req Request) error {
 			}
 			return nil
 		case printapproval.DecisionRejected:
-			fmt.Fprintf(os.Stderr, "dop %s: approval denied via phone.\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied via phone.\n", cmdName(req.Kind))
 			audit.Append(req.Paths, audit.Event{
 				Kind:    audit.EventPrintApprovalDenied,
 				Subject: req.Subject,
@@ -318,7 +318,7 @@ func Guard(req Request) error {
 			})
 			return ErrRefused
 		default: // expired
-			fmt.Fprintf(os.Stderr, "dop %s: phone approval expired.\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: phone approval expired.\n", cmdName(req.Kind))
 			audit.Append(req.Paths, audit.Event{
 				Kind:    audit.EventPrintApprovalDenied,
 				Subject: req.Subject,
@@ -335,7 +335,7 @@ func Guard(req Request) error {
 			Extra:   map[string]string{"surface": string(req.Kind), "channel": localChannel, "device_id": resp.DeviceID},
 		})
 		if resp.Via == "phone" {
-			fmt.Fprintf(os.Stderr, "dop %s: approved on a paired phone.\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: approved on a paired phone.\n", cmdName(req.Kind))
 		}
 		// rc6i — mark this trust context so subsequent invocations from
 		// the same session context skip the popup within the idle TTL.
@@ -345,9 +345,9 @@ func Guard(req Request) error {
 		return nil
 	case "denied":
 		if resp.Via == "phone" {
-			fmt.Fprintf(os.Stderr, "dop %s: approval denied on a paired phone.\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied on a paired phone.\n", cmdName(req.Kind))
 		} else {
-			fmt.Fprintf(os.Stderr, "dop %s: approval denied.\n", req.Kind)
+			fmt.Fprintf(os.Stderr, "dop %s: approval denied.\n", cmdName(req.Kind))
 		}
 		if reason != "" {
 			fmt.Fprintf(os.Stderr, "  reason: %s\n", reason)
@@ -376,6 +376,10 @@ func isTerminal(out io.Writer) bool {
 
 // shortCmd maps a Kind back to the operator-facing CLI incantation
 // used in refusal hints.
+// cmdName is the command the operator typed ("use"), for messages — not
+// the internal surface name ("print_use").
+func cmdName(k Kind) string { return strings.Fields(shortCmd(k))[0] }
+
 func shortCmd(k Kind) string {
 	switch k {
 	case KindUse:
