@@ -1,7 +1,9 @@
 package vaultgit
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"net"
 	"os"
@@ -105,5 +107,42 @@ func TestHostKeysKnownHostsWins(t *testing.T) {
 	gl := parsed(t, builtinHostKeys["gitlab.com"][0])
 	if err := cb("gitlab.com:22", addr, gl); err != nil {
 		t.Fatalf("gitlab.com via the built-in keys: %v", err)
+	}
+}
+
+// dop-9ct: known_hosts holds only github.com's ed25519 key and the
+// server offers its ecdsa key. Not a mismatch: the published keys decide.
+func TestHostKeysOtherTypeOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SSH_KNOWN_HOSTS", "")
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var ed, ec ssh.PublicKey
+	for _, l := range builtinHostKeys["github.com"] {
+		pk := parsed(t, l)
+		switch pk.Type() {
+		case ssh.KeyAlgoED25519:
+			ed = pk
+		case ssh.KeyAlgoECDSA256:
+			ec = pk
+		}
+	}
+	line := knownhosts.Line([]string{"github.com"}, ed) + "\n"
+	if err := os.WriteFile(filepath.Join(home, ".ssh", "known_hosts"), []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cb, err := hostKeyCallback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cb("github.com:22", addr, ec); err != nil {
+		t.Fatalf("GitHub's published ecdsa key with only ed25519 in known_hosts: %v", err)
+	}
+	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	fake, _ := ssh.NewPublicKey(&priv.PublicKey)
+	if err := cb("github.com:22", addr, fake); err == nil || !strings.Contains(err.Error(), "ssh-keyscan -t ecdsa-sha2-nistp256 github.com") {
+		t.Fatalf("a fake ecdsa key: want refused with the keyscan hint, got %v", err)
 	}
 }

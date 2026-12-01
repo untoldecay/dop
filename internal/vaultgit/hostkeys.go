@@ -67,10 +67,24 @@ func hostKeyCallback() (ssh.HostKeyCallback, error) {
 				return nil
 			}
 			var ke *knownhosts.KeyError
-			if !errors.As(err, &ke) || len(ke.Want) > 0 {
-				// A known_hosts entry for this host disagrees: refuse,
+			if !errors.As(err, &ke) {
+				return fmt.Errorf("%s's SSH host key: %w", hostOnly(hostname), err)
+			}
+			if sameType(ke.Want, key) {
+				// A known_hosts entry of this key type disagrees: refuse,
 				// whatever the built-in list says.
 				return fmt.Errorf("%s's SSH host key doesn't match your ~/.ssh/known_hosts — refusing (possible impersonation, or the host changed keys): %w", hostOnly(hostname), err)
+			}
+			if len(ke.Want) > 0 {
+				// known_hosts only has other key types for this host
+				// (e.g. ed25519) and the server offered another (ecdsa):
+				// OpenSSH avoids this by asking for the known types first;
+				// here the published keys decide (dop-9ct).
+				if berr := builtinHostKey(hostname, key); berr != nil {
+					return fmt.Errorf("%s offered a %s host key and your ~/.ssh/known_hosts only has %s for it — add it after checking the fingerprint (ssh-keyscan -t %s %s): %w",
+						hostOnly(hostname), key.Type(), wantTypes(ke.Want), key.Type(), hostOnly(hostname), berr)
+				}
+				return nil
 			}
 		}
 		return builtinHostKey(hostname, key)
@@ -97,4 +111,23 @@ func hostOnly(hostname string) string {
 		hostname = h
 	}
 	return strings.ToLower(strings.Trim(hostname, "[]"))
+}
+
+// sameType reports whether known_hosts has a key of key's type for the
+// host (then a mismatch is a real one).
+func sameType(want []knownhosts.KnownKey, key ssh.PublicKey) bool {
+	for _, w := range want {
+		if w.Key.Type() == key.Type() {
+			return true
+		}
+	}
+	return false
+}
+
+func wantTypes(want []knownhosts.KnownKey) string {
+	var ts []string
+	for _, w := range want {
+		ts = append(ts, w.Key.Type())
+	}
+	return strings.Join(ts, ", ")
 }
