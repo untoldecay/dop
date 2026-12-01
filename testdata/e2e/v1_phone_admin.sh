@@ -130,7 +130,8 @@ AUDIT="$P/dop/logs/audit.jsonl"
 grep '"use_remote_approved"' "$AUDIT" | grep -q '"via":"phone"' || { cat "$AUDIT"; fail "audit lacks via=phone"; }
 grep '"use_remote_approved"' "$AUDIT" | grep -q '"lease":"30m0s"' || fail "lease is not the phone's 30m"
 [[ ! -S "$SOCK" ]] || fail "session still open after the answer"
-pass "server leased for 30m by the phone alone"
+pc pull >"$WORKROOT/sync.log" 2>&1 || { cat "$WORKROOT/sync.log"; fail "sync (pull + push) after the answer"; }
+pass "server leased for 30m by the phone alone; sync clean"
 
 echo "=== [L2] a decision signed for another request is refused"
 stage

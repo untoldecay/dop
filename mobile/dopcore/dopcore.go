@@ -99,8 +99,15 @@ type Progress interface {
 	Line(line string)
 }
 
-// Pull brings the phone's vault copy up to date.
-func Pull() error { return run("", "pull") }
+// Pull brings the phone's vault copy up to date, then pushes anything
+// the phone answered that did not reach the repo yet (a push that failed
+// on a bad network). An error means the phone is not in sync.
+func Pull() error {
+	if err := run("", "pull"); err != nil {
+		return err
+	}
+	return run("", "push")
+}
 
 // Unlock opens the in-process admin session with the passphrase. It
 // closes itself after 2 minutes idle (5 at most); call Lock when done.

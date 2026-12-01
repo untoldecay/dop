@@ -6,11 +6,11 @@ import "testing"
 // requests: every other admin command stays on a Mac (dpi-dds).
 func TestMobileAllowed(t *testing.T) {
 	ok := [][]string{
-		{"approve-remote", "--use", "x"}, {"pull"}, {"admin", "join"}, {"admin", "status"}, {"vault", "login", "github.com"},
+		{"approve-remote", "--use", "x"}, {"pull"}, {"push"}, {"admin", "join"}, {"admin", "status"}, {"vault", "login", "github.com"},
 	}
 	no := [][]string{
 		{}, {"token", "issue"}, {"use", "x"}, {"admin"}, {"admin", "login"}, {"admin", "logout"}, {"admin", "export"},
-		{"vault", "edit"}, {"integration", "add"}, {"grant", "add"}, {"team", "invite"}, {"phone", "pair"}, {"exec"}, {"env"},
+		{"vault", "edit"}, {"integration", "add"}, {"grant", "add"}, {"team", "invite"}, {"phone", "pair"}, {"exec"}, {"env"}, {"push", "--force"},
 	}
 	for _, a := range ok {
 		if !mobileAllowed(a) {

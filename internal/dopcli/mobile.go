@@ -40,7 +40,8 @@ var mobileMu sync.Mutex
 var mobileSession *admin.Session
 
 // mobileAllowed are the only command shapes the phone runs: join, pull,
-// the repo token, and answering requests. Everything else an admin can
+// push (an answer whose push failed is delivered by the next sync), the
+// repo token, and answering requests. Everything else an admin can
 // do (issue, edit, print keys) is not reachable from the app.
 func mobileAllowed(args []string) bool {
 	if len(args) == 0 {
@@ -49,6 +50,8 @@ func mobileAllowed(args []string) bool {
 	switch args[0] {
 	case "approve-remote", "pull":
 		return true
+	case "push":
+		return len(args) == 1 // never --force
 	case "admin":
 		return len(args) > 1 && (args[1] == "join" || args[1] == "status")
 	case "vault":
@@ -63,6 +66,8 @@ func mobileDispatch(args []string) int {
 		return runApproveRemote(args[1:])
 	case "pull":
 		return runPull(args[1:])
+	case "push":
+		return runPush(args[1:])
 	case "admin":
 		return runAdmin(args[1:])
 	case "vault":
