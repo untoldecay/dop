@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && !ios && cgo
 
 // dop-ofn: Secure Enclave keys persisted as SE handles (no keychain
 // item, no entitlement). Skipped where there is no Secure Enclave

@@ -72,7 +72,7 @@ func remaining(ttl int64, refUnix int64) string {
 
 // expiresDisplay renders a token ExpiresAt for the TUI. The CLI uses the
 // year-9999 sentinel to mean --expires=never (see tokenNeverSentinel in
-// cmd/dop/tokencmd.go); render that as "never" instead of "9999-12-31".
+// internal/dopcli/tokencmd.go); render that as "never" instead of "9999-12-31".
 func expiresDisplay(t time.Time, layout string) string {
 	if t.Year() >= 9999 {
 		return "never"

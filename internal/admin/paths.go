@@ -23,6 +23,11 @@ func SockPath(paths *config.Paths) string {
 	if paths == nil {
 		return ""
 	}
+	// The phone's container path is longer than a unix socket allows
+	// (104 bytes): the app points this at a short path (dpi-dds).
+	if p := os.Getenv("DOP_ADMIN_SOCK"); p != "" {
+		return p
+	}
 	return paths.Root + "/admin.sock"
 }
 

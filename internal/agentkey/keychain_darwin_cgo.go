@@ -1,4 +1,4 @@
-//go:build darwin && cgo
+//go:build darwin && !ios && cgo
 
 // macOS Secure Enclave cgo bridge for ECDSA P-256 agent keys.
 //

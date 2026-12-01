@@ -160,7 +160,7 @@ echo "=== [7] owner-only CLI gates (same session, verify positive path)"
 # succeeds — we're the owner. The negative "non-owner refusal" case
 # needs a two-admin harness, which lives in the manual/field QA kit
 # (see docs/testing/protected-credentials-manual.md); the CLI gate
-# is enforced by requireProtectionOwner in cmd/dop/protected.go.
+# is enforced by requireProtectionOwner in internal/dopcli/protected.go.
 "$DOP" integration remove --name secret-svc --force >/dev/null 2>&1 \
     || fail "owner should be able to remove their protected integration"
 pass "owner-remove path works"

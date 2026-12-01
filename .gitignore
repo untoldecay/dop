@@ -18,3 +18,4 @@ coverage.txt
 /.gitattributes
 /CLAUDE.md
 __pycache__/
+.build/
