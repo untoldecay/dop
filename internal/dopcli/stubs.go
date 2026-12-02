@@ -35,7 +35,7 @@ import (
 
 func runTeam(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: dop team <add-key|remove|list|invite>")
+		fmt.Fprintln(os.Stderr, "usage: dop team <add-key|remove|list|invite|share-owned>")
 		return 2
 	}
 	switch args[0] {
@@ -58,6 +58,9 @@ func runTeam(args []string) int {
 		// dop-c6l.5 — the TUI's machine records (hidden): record-joined,
 		// mine <team entry>, forget <machine>.
 		return runTeamMachine(args[1:])
+	case "share-owned":
+		// dop-6ll — make another machine of yours co-owner of what you own.
+		return runTeamShareOwned(args[1:])
 	case "approve-invite":
 		// rc7o — complete a pending invite after the teammate has
 		// responded. Replaces the inline polling loop in pre-rc7o
@@ -242,6 +245,8 @@ func runTeamRemove(args []string) int {
 	// Its machine record goes with it, and so do the machines that
 	// shared its key (they lose access with it).
 	machines := v.DropAdminMachines(*name, victimPub)
+	// It no longer co-owns anything (dop-6ll).
+	owned := v.DropOwner(victimPub)
 	// v1.10.4 — signal saveVaultViaDaemon that this SHRINK is intentional.
 	// The guard checks this env var and skips the "would lock out N admins"
 	// refusal, letting the legitimate remove path through.
@@ -254,6 +259,9 @@ func runTeamRemove(args []string) int {
 	fmt.Fprintf(os.Stderr, "dop team remove: %s removed; revoked %d capability(ies) they had issued\n", *name, revoked)
 	if len(machines) > 0 {
 		fmt.Fprintf(os.Stderr, "dop team remove: machine record(s) dropped: %s\n", strings.Join(machines, ", "))
+	}
+	if owned > 0 {
+		fmt.Fprintf(os.Stderr, "dop team remove: no longer co-owner of %d protected integration(s)/grant(s)\n", owned)
 	}
 	return 0
 }

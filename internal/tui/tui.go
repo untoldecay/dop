@@ -492,11 +492,26 @@ func (m *rootModel) guardAdminAction(fn func(*rootModel) (tea.Model, tea.Cmd)) (
 // runGUIUnlock spawns `dop admin __gui-unlock` and returns the result
 // as a guiUnlockResultMsg. Blocking subprocess (osascript dialog), so
 // the Cmd goroutine stays alive until the user interacts.
+// sessionActive reports whether the admin session is open (or the
+// config can't be read: the command then says why). Tests replace it,
+// so they never read the developer's own session.
+var sessionActive = func() bool {
+	paths, err := config.Resolve()
+	return err != nil || admin.NewClient(admin.SockPath(paths)).SessionActive()
+}
+
+// isTestBinary: os.Executable is `<pkg>.test` under go test. Running it
+// as dop would run the tests again, which run it again…
+func isTestBinary(self string) bool { return strings.HasSuffix(self, ".test") }
+
 func runGUIUnlock() tea.Cmd {
 	return func() tea.Msg {
 		self, err := os.Executable()
 		if err != nil {
 			return guiUnlockResultMsg{success: false, stderr: err.Error()}
+		}
+		if isTestBinary(self) { // a test re-running itself would fork without end
+			return guiUnlockResultMsg{success: false, stderr: "no GUI unlock in tests"}
 		}
 		cmd := exec.Command(self, "admin", "__gui-unlock",
 			"--title", "DOP admin unlock",
@@ -526,8 +541,7 @@ type sessionGuard struct {
 // line and the GUI unlock opens; once that succeeds key is replayed, so
 // the save runs again from the same place.
 func (g *sessionGuard) locked(key tea.Msg, errp *string) tea.Cmd {
-	paths, err := config.Resolve()
-	if err != nil || admin.NewClient(admin.SockPath(paths)).SessionActive() {
+	if sessionActive() {
 		return nil
 	}
 	g.retry, g.errp, *errp = key, errp, lockedNote

@@ -300,9 +300,18 @@ func completeInvite(client *admin.Client, paths *config.Paths,
 	}
 	// Another machine of the inviting admin: record it under them
 	// (dop-c6l.5). A teammate's machine is theirs, not ours.
+	var sharedInts, sharedGrants []string
 	if inv.Kind != "team_member" {
 		v.PutMachine(key, vault.Machine{Owner: v.MachineOwner(inv.CreatedByPub), Hostname: resp.Host,
 			JoinedAt: time.Now().UTC().Truncate(time.Second), Admin: key, Ed25519Pubkey: resp.Ed25519Pubkey, Invite: inv.InviteID})
+		// Your own machine leases what you can (dop-6ll): it co-owns the
+		// protected integrations and grants of the admin who invited it
+		// and of the one approving. Never for a teammate.
+		from := []string{inv.CreatedByPub}
+		if st, err := client.Status(); err == nil {
+			from = append(from, st.AdminPubkey)
+		}
+		sharedInts, sharedGrants = v.ShareOwnership(from, resp.Ed25519Pubkey)
 	}
 	if err := saveVaultViaDaemon(client, paths, vp, v); err != nil {
 		fmt.Fprintf(os.Stderr, "dop team invite: save vault: %v\n", err)
@@ -316,6 +325,11 @@ func completeInvite(client *admin.Client, paths *config.Paths,
 		fmt.Sprintf("dop: complete admin invite %s (%s)", inv.InviteID[:8], inv.Name)); err != nil {
 		fmt.Fprintf(os.Stderr, "dop team invite: git push: %v — run `dop push` manually\n", err)
 		return 1
+	}
+	if n := len(sharedInts) + len(sharedGrants); n > 0 {
+		fmt.Fprintf(os.Stderr, "  ✓ %s co-owns what you own: %s\n", key, strings.Join(append(sharedInts, sharedGrants...), ", "))
+		audit.Append(paths, audit.Event{Kind: audit.EventProtectedOwners, Subject: key,
+			Extra: map[string]string{"added": key, "integrations": strings.Join(sharedInts, ","), "grants": strings.Join(sharedGrants, ","), "via": "device join"}})
 	}
 	audit.Append(paths, audit.Event{
 		Kind:    audit.EventInviteComplete,

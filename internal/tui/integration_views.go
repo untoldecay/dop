@@ -145,6 +145,9 @@ func (g *grantForm) summary() [][2]string {
 // the trimmed stderr.
 func runDop(stdin string, args ...string) (string, string) {
 	self, _ := os.Executable()
+	if isTestBinary(self) {
+		return "", "dop: not run from a test binary"
+	}
 	cmd := exec.Command(self, args...)
 	cmd.Env = append(os.Environ(), "DOP_NO_TUI=1", "DOP_FROM_TUI=1")
 	if stdin != "" {

@@ -184,6 +184,7 @@ const (
 	teamModeApprovePass = 4 // approval passphrase for approve-invite
 	teamModeApproveRun  = 5 // approve subprocess in flight
 	teamModeApproveDone = 6 // ✓ Member approved
+	teamModeSharePass   = 7 // approval passphrase for share-owned (dop-6ll)
 )
 
 type teamListView struct {
@@ -208,6 +209,7 @@ type teamListView struct {
 	// (masked); pendingApproveID is the invite being approved.
 	pendingApproveID string
 	pass             textinput.Model
+	shareWith        string // o on a member row: who gets co-ownership
 
 	// m on a member row: mark that entry as one of this admin's
 	// machines (dop-c6l.5). mine holds the entries already marked.
@@ -293,7 +295,7 @@ func (v *teamListView) load() tea.Msg {
 }
 
 func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if ok, cmd := v.wizMsg(msg, v.mode == teamModeApprovePass); ok {
+	if ok, cmd := v.wizMsg(msg, v.mode == teamModeApprovePass || v.mode == teamModeSharePass); ok {
 		return v, cmd
 	}
 	switch mm := msg.(type) {
@@ -326,6 +328,16 @@ func (v *teamListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return v, nil
 		}
 		v.actionFlash = "Marked " + mm.name + " as one of your machines: it is listed under Devices."
+		return v, v.load
+	case teamShareDoneMsg:
+		if mm.err != "" {
+			v.actionErr = "Share failed: " + firstLine(mm.err)
+			v.mode = teamModeSharePass
+			return v, nil
+		}
+		v.mode, v.shareWith = teamModeList, ""
+		v.pass.Reset()
+		v.actionFlash = strings.TrimPrefix(lastLineOf(mm.out), "dop team share-owned: ")
 		return v, v.load
 	case teamApproveDoneMsg:
 		if mm.err != "" {
@@ -382,6 +394,29 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 			edit(&v.pass, mm)
 		}
 		return v, nil
+	case teamModeSharePass:
+		switch mm.String() {
+		case "esc":
+			v.mode, v.shareWith = teamModeList, ""
+			v.pass.Reset()
+		case "enter":
+			if v.pass.Value() == "" {
+				v.actionErr = "Approval passphrase is required"
+				return v, nil
+			}
+			if cmd := v.locked(mm, &v.actionErr); cmd != nil {
+				return v, cmd
+			}
+			v.mode, v.runLine = teamModeRunning, "Sharing what you own with "+v.shareWith
+			run, with, pass := v.run, v.shareWith, v.pass.Value()
+			return v, tea.Batch(v.spinStart(), func() tea.Msg {
+				out, err := run(pass, "team", "share-owned", "--with", with, "--passphrase-stdin")
+				return teamShareDoneMsg{out: out, err: err}
+			})
+		default:
+			edit(&v.pass, mm)
+		}
+		return v, nil
 	case teamModeRunning, teamModeApproveRun:
 		return v, nil
 	case teamModeApproveDone:
@@ -405,6 +440,18 @@ func (v *teamListView) handleKey(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.child = newTeamRemoveViewFor(m.adminClient, m.paths, name)
 				return m, m.child.Init()
 			})
+		}
+	case "o":
+		// Make another machine of yours co-owner of what you own (dop-6ll).
+		if v.tab == teamTabMembers && v.cursor < len(v.names) {
+			n := v.names[v.cursor]
+			if v.myPub != "" && strings.EqualFold(v.admins[n].Ed25519Pubkey, v.myPub) {
+				v.actionErr = n + " is this machine."
+				return v, nil
+			}
+			v.shareWith = n
+			v.pass.Reset()
+			v.mode = teamModeSharePass
 		}
 	case "m":
 		if v.tab == teamTabMembers && v.cursor < len(v.names) {
@@ -468,6 +515,16 @@ func (v *teamListView) rowCount() int {
 	return len(v.pending)
 }
 
+type teamShareDoneMsg struct{ out, err string }
+
+func lastLineOf(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		return s[i+1:]
+	}
+	return s
+}
+
 type teamApproveDoneMsg struct {
 	id  string
 	err string
@@ -525,8 +582,8 @@ func (v *teamListView) invite(id string) admininvite.Invite {
 }
 
 var (
-	teamMemberKeys = keyMap{short: []key.Binding{hint("r", "remove"), hint("m", "mine"), hint("tab", "pending"), keyBack},
-		full:  [][]key.Binding{{hint("r", "remove (rotation checklist)"), hint("m", "mark as one of my machines"), hint("tab", "switch tab"), keyBack}, {keyMove, hint("enter", "run a + row")}},
+	teamMemberKeys = keyMap{short: []key.Binding{hint("r", "remove"), hint("m", "mine"), hint("o", "share owned"), hint("tab", "pending"), keyBack},
+		full:  [][]key.Binding{{hint("r", "remove (rotation checklist)"), hint("m", "mark as one of my machines"), hint("o", "co-own what I own"), hint("tab", "switch tab"), keyBack}, {keyMove, hint("enter", "run a + row")}},
 		notes: []string{"m: a machine of yours that joined with its own identity before dop recorded machines; it then shows under Devices."}}
 	teamPendingKeys = keyMap{short: []key.Binding{hint("tab", "members"), keyBack},
 		full: [][]key.Binding{{hint("a", "approve"), hint("d", "delete"), hint("tab", "switch tab"), keyBack}, {keyMove}}}
@@ -553,6 +610,10 @@ func (v *teamListView) View() string {
 		return v.screen("Approve "+inv.Name, "", "Approval passphrase", []string{inputRow(&v.pass)}, "", v.actionErr, "", wizKeys("approve"))
 	case teamModeApproveRun:
 		return v.running("Team", "Approving "+inv.Name)
+	case teamModeSharePass:
+		return v.screen("Share what you own with "+v.shareWith,
+			"It becomes co-owner of every protected integration and grant you own, so it can approve leases of them while this machine is off. Only for a machine of yours.",
+			"Approval passphrase", []string{inputRow(&v.pass)}, "", v.actionErr, "", wizKeys("share"))
 	case teamModeApproveDone:
 		return v.doneScreen("Member approved", [][2]string{{"member", inv.Name}}, "They are now an admin of the vault.", "")
 	}

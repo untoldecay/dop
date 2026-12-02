@@ -57,7 +57,11 @@ integrations:
 grants:
   notion.read: {integration: notion, token: read, env_prefix: N}
 YAML
-out=$(a token issue --grants notion.read --name cam-shell --portable --lease-cap 30m 2>&1)
+# A protected integration of the Mac's: the phone must co-own it to lease
+# cam-shell (dop-6ll), as with the operator's boiler.superadmin.cam.
+echo -n "$APPROVE" | a integration add --name vip --token api=vip_secret:read-only --protected --passphrase-stdin >/dev/null 2>&1 || fail "protected integration"
+a grant add --id vip.api --integration vip --token api >/dev/null 2>&1 || fail "protected grant"
+out=$(echo -n "$APPROVE" | a token issue --grants notion.read,vip.api --name cam-shell --portable --lease-cap 30m --passphrase-stdin 2>&1)
 echo "$out" | grep -qE '^tok_1' || { echo "$out"; fail "issue portable failed"; }
 issue=$(a token issue --grants notion.read --name remote-bot 2>&1)
 BEARER=$(echo "$issue" | grep -E '^tok_1' | head -1)
@@ -87,6 +91,8 @@ pc join "$BARE" "$PIN" "$PASS_P" "$APPROVE_P" >"$WORKROOT/join.log" 2>&1 & JOIN=
 for _ in $(seq 1 60); do grep -q "response pushed" "$WORKROOT/join.log" 2>/dev/null && break; kill -0 $JOIN 2>/dev/null || break; sleep 0.5; done
 grep -q "response pushed" "$WORKROOT/join.log" || { cat "$WORKROOT/join.log"; fail "join never pushed"; }
 echo -n "$APPROVE" | a team approve-invite --passphrase-stdin "$INVITE_ID" >"$WORKROOT/approve.log" 2>&1 || { cat "$WORKROOT/approve.log"; fail "approve-invite"; }
+grep -q "test-iphone co-owns what you own: vip" "$WORKROOT/approve.log" || { cat "$WORKROOT/approve.log"; fail "device join did not share the Mac's protected integration"; }
+a team share-owned --with test-iphone 2>&1 | grep -q "already co-owns" || fail "share-owned is not idempotent"
 JOIN_RC=0; wait $JOIN || JOIN_RC=$?
 [[ $JOIN_RC == 0 ]] || { cat "$WORKROOT/join.log"; fail "join exited $JOIN_RC"; }
 [[ -f "$P/dop/keys/admin.age.enc" ]] || fail "phone has no admin key of its own"
