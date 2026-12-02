@@ -42,6 +42,9 @@ const (
 	KindLease       = "lease"
 	KindRemoteClaim = "remote-claim"
 	KindTest        = "test"
+	// KindAdminSetup finishes pairing: the phone joins the vault as an
+	// admin of its own (§10, dop-4rd). Never shown as a question.
+	KindAdminSetup = "admin-setup"
 	// Local questions (dop-1rj) reuse the approval card kinds; the app
 	// renders a kind it doesn't know generically.
 	KindClaim       = "claim"
@@ -215,6 +218,32 @@ type Card struct {
 	IssuedAt  string   `json:"issued_at"`
 	ExpiresAt string   `json:"expires_at"`
 	Vault     string   `json:"vault"`
+	// Setup is only on admin-setup cards (§10).
+	Setup *AdminSetup `json:"setup,omitempty"`
+}
+
+// AdminSetup is what the phone needs to join the vault as an admin
+// (§10): never typed on the phone.
+type AdminSetup struct {
+	VaultURL  string `json:"vault_url"`
+	SSHURL    string `json:"ssh_url"`
+	PIN       string `json:"pin"`
+	InviteID  string `json:"invite_id"`
+	DeployKey bool   `json:"deploy_key"`
+}
+
+// SSHKeyLine checks the choice of an admin-setup approval: one
+// `ssh-ed25519 <base64> [comment]` line, nothing else (§10).
+func SSHKeyLine(s string) bool {
+	if strings.ContainsAny(s, "\r\n") || len(s) > 400 {
+		return false
+	}
+	f := strings.Fields(s)
+	if len(f) < 2 || len(f) > 3 || f[0] != "ssh-ed25519" {
+		return false
+	}
+	_, err := base64.StdEncoding.DecodeString(f[1])
+	return err == nil
 }
 
 // Marshal is the card's plaintext. options is never null.

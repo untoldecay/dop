@@ -334,6 +334,12 @@ func TestPhonePairFlow(t *testing.T) {
 		v.adminPub = func() ([]byte, error) { return adminPub, nil }
 		var stored string
 		v.store = func(stdin string) string { stored = stdin; return "" }
+		v.makeAdmin = func(pass, id string) (string, string) {
+			if pass != "approve-me-please" || id != v.resp.DeviceID {
+				return "", "make-admin got pass " + pass + " id " + id
+			}
+			return "", ""
+		}
 		v.Update(tea.WindowSizeMsg{Width: 120, Height: 50})
 		if v.step != pairStepRelay {
 			t.Fatalf("no relay configured: the flow asks for it (step %d)", v.step)
@@ -401,8 +407,8 @@ func TestPhonePairFlow(t *testing.T) {
 		if st := <-done; st != "confirmed" {
 			t.Fatalf("phone saw %q, want confirmed", st)
 		}
-		if out := ansi.Strip(v.View()); !strings.Contains(out, "saved as phone_relay") {
-			t.Fatalf("done screen should say the relay was saved:\n%s", out)
+		if out := ansi.Strip(v.View()); !strings.Contains(out, "saved as phone_relay") || !strings.Contains(out, "approves while your Mac is off") {
+			t.Fatalf("done screen should say the relay was saved and the phone is an admin (dop-4rd):\n%s", out)
 		}
 		v.Update(walkKey("enter"))
 		if !v.Done() || !strings.Contains(v.Flash(), "Paired Test iPhone") || !strings.Contains(v.Flash(), "Relay saved") {

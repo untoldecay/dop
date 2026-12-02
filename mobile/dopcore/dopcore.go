@@ -13,8 +13,12 @@
 package dopcore
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +27,7 @@ import (
 	"github.com/fray/dop/internal/config"
 	"github.com/fray/dop/internal/dopcli"
 	"github.com/fray/dop/internal/version"
+	"golang.org/x/crypto/ssh"
 )
 
 // Setup points dop at the app's own folder. home is where dop keeps its
@@ -55,6 +60,50 @@ func Setup(home, sock string) error {
 		}
 	}
 	return nil
+}
+
+// SSHPublicKey returns the phone's SSH key for the vault repo, making it
+// on first use (<home>/.ssh/id_ed25519, unencrypted, 0600: the file sits
+// in the app's sandbox, and dop's git reads it there). The Mac adds the
+// public line as a deploy key of the vault repo during pairing
+// (PROTOCOL §10, dop-4rd). Line: "ssh-ed25519 AAAA… dop-phone".
+func SSHPublicKey() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(home, ".ssh")
+	path := filepath.Join(dir, "id_ed25519")
+	if raw, err := os.ReadFile(path); err == nil {
+		k, err := ssh.ParsePrivateKey(raw)
+		if err != nil {
+			return "", fmt.Errorf("dopcore: %s: %w", path, err)
+		}
+		return authorizedLine(k.PublicKey()), nil
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "dop-phone")
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		return "", err
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return "", err
+	}
+	return authorizedLine(signer.PublicKey()), nil
+}
+
+func authorizedLine(k ssh.PublicKey) string {
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(k))) + " dop-phone"
 }
 
 // Version is the dop version this core was built from.

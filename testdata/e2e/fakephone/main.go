@@ -6,6 +6,7 @@
 //	fakephone answer --state S --decision D [--choice C] [--wait 60s]
 //	                                                  answer the first open card in the inbox
 //	fakephone inbox --state S                         print the open cards: "<n> items" then one request id per line
+//	fakephone setup --state S [--wait 60s]            print the first admin-setup card's setup: "<vault_url> <pin> <ssh_url|->"
 //	fakephone sign --state S --request-id R --decision D [--choice C] [--nonce N] [--at T] [--out F]
 //	                                                  sign a decision without the relay
 package main
@@ -135,6 +136,29 @@ func main() {
 			time.Sleep(200 * time.Millisecond)
 		}
 		die("no card within %s", *wait)
+
+	case "setup":
+		p, s := load(*statePath)
+		c := phonetest.Client{Base: s.Relay}
+		deadline := time.Now().Add(*wait)
+		for time.Now().Before(deadline) {
+			_, cards, err := c.Inbox(p)
+			if err != nil {
+				die("inbox: %v", err)
+			}
+			for _, cd := range cards {
+				if cd.Kind == phone.KindAdminSetup && cd.Setup != nil {
+					ssh := cd.Setup.SSHURL
+					if ssh == "" {
+						ssh = "-"
+					}
+					fmt.Println(cd.Setup.VaultURL, cd.Setup.PIN, ssh)
+					return
+				}
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		die("no admin-setup card within %s", *wait)
 
 	case "inbox":
 		p, s := load(*statePath)

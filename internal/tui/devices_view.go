@@ -154,6 +154,16 @@ func (v *devicesView) load() tea.Msg {
 // rows is how many list rows the cursor walks: phones, then machines.
 func (v *devicesView) rows() int { return len(v.ids) + len(v.mnames) }
 
+// phoneIsAdmin: the phone also joined as an admin of its own (dop-4rd).
+func (v *devicesView) phoneIsAdmin(id string) bool {
+	for _, m := range v.machines {
+		if m.Phone == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (v *devicesView) selected() (string, vault.Phone) {
 	if v.cursor < 0 || v.cursor >= len(v.ids) {
 		return "", vault.Phone{}
@@ -185,6 +195,14 @@ func (v *devicesView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		v.loaded, v.loadErr = true, mm.err
 		v.phones, v.me, v.invites = mm.phones, mm.me, mm.invites
 		v.machines, v.mnames, v.self, v.admins, v.joined = mm.machines, mm.mine, mm.self, mm.admins, mm.joined
+		// A phone's own admin shows on its phone row (dop-4rd).
+		kept := v.mnames[:0]
+		for _, n := range v.mnames {
+			if v.machines[n].Phone == "" {
+				kept = append(kept, n)
+			}
+		}
+		v.mnames = kept
 		v.host = phone.VaultLabel()
 		v.ids = v.ids[:0]
 		for id := range v.phones {
@@ -467,6 +485,9 @@ func (v *devicesView) View() string {
 		ph := v.phones[pid]
 		cells := padTrunc(ph.Name, nameColW)
 		fp := phoneFP(ph)
+		if v.phoneIsAdmin(pid) {
+			fp += " · approves while your Mac is off"
+		}
 		if i == cursor {
 			body = append(body, focusSt.Render("› "+cells+"  "+fp))
 			st.setHint("device " + midTrunc(pid, 16) + " · paired " + ph.PairedAt.Local().Format(timeFmt) + " · " + ph.RelayURL)
@@ -532,6 +553,7 @@ const (
 	pairStepSave    = 4
 	pairStepDone    = 5
 	pairStepFailed  = 6
+	pairStepAdmin   = 7 // dop-4rd: the phone joins as an admin of its own
 )
 
 type phonePairView struct {
@@ -557,6 +579,11 @@ type phonePairView struct {
 	// swap both.
 	adminPub func() ([]byte, error)
 	store    func(stdin string) string
+	// makeAdmin runs `phone make-admin` (dop-4rd) with the approval
+	// passphrase; adminOut / adminErr are what it said. Tests swap it.
+	makeAdmin func(pass, deviceID string) (string, string)
+	adminOut  string
+	adminErr  string
 	// askedRelay: no relay was configured, the operator typed (or
 	// kept the prefilled) URL; a successful pairing saves it as the
 	// phone_relay preference. pairedRelay is the relay of a phone
@@ -579,6 +606,9 @@ func newPhonePairView(c *admin.Client, p *config.Paths) *phonePairView {
 	v.store = func(stdin string) string {
 		_, err := runDop(stdin, "phone", "__store-pairing")
 		return err
+	}
+	v.makeAdmin = func(pass, deviceID string) (string, string) {
+		return runDop(pass, "phone", "make-admin", deviceID, "--passphrase-stdin")
 	}
 	if d, err := time.ParseDuration(os.Getenv("DOP_PHONE_POLL")); err == nil && d > 0 {
 		v.poll = d
@@ -748,13 +778,24 @@ func (v *phonePairView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				v.flash = "Paired " + v.label + ". Relay saved for the next pairing."
 			}
 		}
-		s := v.sess
-		return v, func() tea.Msg {
+		// The phone hears "confirmed", then gets its admin setup card:
+		// it joins as an admin of its own, by default (dop-4rd).
+		s, pass, id, mk := v.sess, v.pass.Value(), v.resp.DeviceID, v.makeAdmin
+		v.pass.Reset()
+		v.step = pairStepAdmin
+		return v, tea.Batch(v.spinStart(), func() tea.Msg {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
 			_ = s.Confirm(ctx, true)
-			return nil
+			cancel()
+			out, err := mk(pass, id)
+			return pairAdminMsg{out: out, err: err}
+		})
+	case pairAdminMsg:
+		if v.step != pairStepAdmin {
+			return v, nil
 		}
+		v.step, v.adminOut, v.adminErr = pairStepDone, mm.out, mm.err
+		return v, nil
 	case tea.KeyMsg:
 		return v.key(mm)
 	}
@@ -782,7 +823,7 @@ func (v *phonePairView) key(mm tea.KeyMsg) (tea.Model, tea.Cmd) {
 		default:
 			edit(&v.relay, mm)
 		}
-	case pairStepOpen, pairStepSave:
+	case pairStepOpen, pairStepSave, pairStepAdmin:
 		if k == "ctrl+c" {
 			v.done = true
 		}
@@ -887,15 +928,29 @@ func (v *phonePairView) View() string {
 			full: [][]key.Binding{{hint("enter", "store the phone"), hint("esc", "refuse it (fingerprints differ)")}}}
 		body = km.overlay(body, v.width, frameRows(v.height), v.help)
 		return frame(v.width, v.height, "Pair "+v.label, nil, "", body, status{err: v.err}.String(), km.footerLine(v.width, v.help))
+	case pairStepAdmin:
+		body := strings.Split(strings.TrimRight(kv([2]string{"phone", v.label}, [2]string{"fingerprint", v.keys.Fingerprint}), "\n"), "\n")
+		body = append(body, "",
+			mutedSt.Render("  This phone will approve leases and claims while your Mac is off,"),
+			mutedSt.Render("  with its own admin key, locked by Face ID. Nothing to type on the phone."),
+			"", "  "+v.spin.View()+" "+bodySt.Render("Finishing setup: confirm with Face ID on the phone…"))
+		return frame(v.width, v.height, "Pair "+v.label, nil, "", body, "", footer(v.width, hint("ctrl+c", "leave (the phone stays paired)")))
 	case pairStepDone:
 		rows := [][2]string{{"phone", v.label}, {"device", v.resp.DeviceID}, {"fingerprint", v.keys.Fingerprint}}
 		if v.relaySaved {
 			rows = append(rows, [2]string{"relay", v.sess.RelayURL + " (saved as phone_relay)"})
 		}
+		if v.adminErr != "" {
+			rows = append(rows, [2]string{"admin", "not set up: " + firstLine(lastLineOf(v.adminErr))})
+			return w.doneScreen("Phone paired", rows, "It approves while this Mac is on. Retry the admin setup: dop phone make-admin "+v.label, "")
+		}
+		rows = append(rows, [2]string{"admin", "yes: approves while your Mac is off"})
 		return w.doneScreen("Phone paired", rows, "Try it: dop phone test", "")
 	}
 	return frame(v.width, v.height, title, nil, "", []string{dangerSt.Render("  ! " + v.err)}, "", footer(v.width, hint("enter", "done")))
 }
+
+type pairAdminMsg struct{ out, err string }
 
 // hexKey decodes a 32-byte ed25519 public key.
 func hexKey(s string) ([]byte, error) {

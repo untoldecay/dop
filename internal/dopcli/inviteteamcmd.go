@@ -93,57 +93,10 @@ func runTeamInvite(args []string) int {
 	// Optimistic pull so the invite lands on the latest tip.
 	_ = gitQuiet(paths.Vault, "pull", "--ff-only")
 
-	inviteID, err := admininvite.NewInviteID()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
-		return 1
+	inviteID, pin, rc := openAdminInvite(paths, client, *name, *kind, pinDur, *shareIdentity, *pfromStdin)
+	if rc != 0 {
+		return rc
 	}
-	pin, err := capability.NewPIN()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
-		return 1
-	}
-	st, err := client.Status()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
-		return 1
-	}
-	now := time.Now().UTC().Truncate(time.Second)
-	inv := admininvite.Invite{
-		InviteID:      inviteID,
-		Name:          *name,
-		PinHash:       admininvite.HashPIN(inviteID, pin),
-		CreatedAt:     now,
-		ExpiresAt:     now.Add(pinDur),
-		CreatedByPub:  st.AdminPubkey,
-		Kind:          *kind,
-		ShareIdentity: *shareIdentity,
-	}
-	if err := admininvite.WriteInvite(paths, inv); err != nil {
-		fmt.Fprintf(os.Stderr, "dop team invite: write invite: %v\n", err)
-		return 1
-	}
-	// v1.9.3 — Flavor Y: also stage the encrypted identity blob so M2
-	// can install M1's admin keys directly (no new admin entry).
-	if *shareIdentity {
-		if rc := writeShareBlob(paths, inviteID, pin, *pfromStdin); rc != 0 {
-			return rc
-		}
-	}
-	commitPath := filepath.Join("pending-admin-invites", inviteID+".invite.json")
-	if *shareIdentity {
-		commitPath = filepath.Join("pending-admin-invites")
-	}
-	if err := gitAddCommitPush(paths.Vault, commitPath,
-		fmt.Sprintf("dop: open admin invite %s (%s)", inviteID[:8], *name)); err != nil {
-		fmt.Fprintf(os.Stderr, "dop team invite: push invite: %v — run `dop push` manually\n", err)
-		return 1
-	}
-	audit.Append(paths, audit.Event{
-		Kind:    audit.EventInvite,
-		Subject: *name,
-		Extra:   map[string]string{"invite_id": inviteID, "kind": *kind},
-	})
 
 	// rc7o — show the human details + the approve-later hint, then exit.
 	// No more polling loop. Operator runs `dop team approve-invite <id>`
@@ -272,6 +225,14 @@ func runTeamApproveInvite(args []string) int {
 // completeInvite runs the "add the new admin + cleanup + push" path.
 func completeInvite(client *admin.Client, paths *config.Paths,
 	inv admininvite.Invite, resp *admininvite.Response) int {
+	return completeInviteFor(client, paths, inv, resp, "", "")
+}
+
+// completeInviteFor is completeInvite for a phone joining through its
+// pairing (dop-4rd): the machine record also carries its device id and
+// deploy key.
+func completeInviteFor(client *admin.Client, paths *config.Paths,
+	inv admininvite.Invite, resp *admininvite.Response, phoneID, deployKey string) int {
 	// Load vault, add the new admin, save (which re-encrypts for all
 	// recipients + writes admins.trust).
 	v, vp, err := loadVaultViaDaemon(client, paths)
@@ -303,7 +264,8 @@ func completeInvite(client *admin.Client, paths *config.Paths,
 	var sharedInts, sharedGrants []string
 	if inv.Kind != "team_member" {
 		v.PutMachine(key, vault.Machine{Owner: v.MachineOwner(inv.CreatedByPub), Hostname: resp.Host,
-			JoinedAt: time.Now().UTC().Truncate(time.Second), Admin: key, Ed25519Pubkey: resp.Ed25519Pubkey, Invite: inv.InviteID})
+			JoinedAt: time.Now().UTC().Truncate(time.Second), Admin: key, Ed25519Pubkey: resp.Ed25519Pubkey, Invite: inv.InviteID,
+			Phone: phoneID, DeployKey: deployKey})
 		// Your own machine leases what you can (dop-6ll): it co-owns the
 		// protected integrations and grants of the admin who invited it
 		// and of the one approving. Never for a teammate.
@@ -391,3 +353,62 @@ func writeShareBlob(paths *config.Paths, inviteID, pin string, pfromStdin bool) 
 // vault package alias just to keep the imports honest.
 var _ = vault.SchemaVersion
 var _ = errors.New
+
+// openAdminInvite writes and pushes a pending admin invite and returns
+// its id and PIN (team invite; phone make-admin, dop-4rd).
+func openAdminInvite(paths *config.Paths, client *admin.Client, nameV, kindV string, pinDur time.Duration, shareV, stdinV bool) (string, string, int) {
+	name, kind, shareIdentity, pfromStdin := &nameV, &kindV, &shareV, &stdinV
+	inviteID, err := admininvite.NewInviteID()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
+		return "", "", 1
+	}
+	pin, err := capability.NewPIN()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
+		return "", "", 1
+	}
+	st, err := client.Status()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "dop team invite: %v\n", err)
+		return "", "", 1
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	inv := admininvite.Invite{
+		InviteID:      inviteID,
+		Name:          *name,
+		PinHash:       admininvite.HashPIN(inviteID, pin),
+		CreatedAt:     now,
+		ExpiresAt:     now.Add(pinDur),
+		CreatedByPub:  st.AdminPubkey,
+		Kind:          *kind,
+		ShareIdentity: *shareIdentity,
+	}
+	if err := admininvite.WriteInvite(paths, inv); err != nil {
+		fmt.Fprintf(os.Stderr, "dop team invite: write invite: %v\n", err)
+		return "", "", 1
+	}
+	// v1.9.3 — Flavor Y: also stage the encrypted identity blob so M2
+	// can install M1's admin keys directly (no new admin entry).
+	if *shareIdentity {
+		if rc := writeShareBlob(paths, inviteID, pin, *pfromStdin); rc != 0 {
+			return "", "", rc
+		}
+	}
+	commitPath := filepath.Join("pending-admin-invites", inviteID+".invite.json")
+	if *shareIdentity {
+		commitPath = filepath.Join("pending-admin-invites")
+	}
+	if err := gitAddCommitPush(paths.Vault, commitPath,
+		fmt.Sprintf("dop: open admin invite %s (%s)", inviteID[:8], *name)); err != nil {
+		fmt.Fprintf(os.Stderr, "dop team invite: push invite: %v — run `dop push` manually\n", err)
+		return "", "", 1
+	}
+	audit.Append(paths, audit.Event{
+		Kind:    audit.EventInvite,
+		Subject: *name,
+		Extra:   map[string]string{"invite_id": inviteID, "kind": *kind},
+	})
+
+	return inviteID, pin, 0
+}

@@ -17,6 +17,7 @@
 #   [L3] reject → the server is told
 #   [C1] remote claim approved by the core
 #   [K1] the core holds no session afterwards (socket gone)
+#   [R1] phone remove also removes its admin entry and co-ownership
 set -euo pipefail
 DOP="${DOP_BIN:-$(pwd)/dop}"
 [[ -x "$DOP" ]] || { echo "no dop"; exit 2; }
@@ -26,6 +27,8 @@ WORKROOT=$(mktemp -d /tmp/dop-pa-XXXX)
 RELAY_PID=""; USE=""
 cleanup() {
 	[[ -n "$USE" ]] && kill "$USE" 2>/dev/null || true
+	[[ -n "${MKADMIN:-}" ]] && kill "$MKADMIN" 2>/dev/null || true
+	pkill -f "$WORKROOT" 2>/dev/null || true
 	[[ -n "$RELAY_PID" ]] && { kill "$RELAY_PID"; wait "$RELAY_PID"; } 2>/dev/null || true
 	HOME="$WORKROOT/a" "$DOP" admin logout >/dev/null 2>&1 || true
 	[[ -n "${KEEP:-}" ]] || rm -rf "$WORKROOT"
@@ -83,16 +86,20 @@ for i in $(seq 1 50); do LINK=$(sed -n 's/^link: //p' "$WORKROOT/pair.err" 2>/de
 wait $PAIR || { cat "$WORKROOT/pair.err"; fail "dop phone pair"; }
 a push >/dev/null 2>&1 || true
 [[ $(pc isadmin) == false ]] || fail "core claims to be an admin before joining"
-a team invite --name test-iphone --pin-ttl 5m >"$WORKROOT/invite.log" 2>&1 || { cat "$WORKROOT/invite.log"; fail "invite"; }
-PIN=$( (grep -oE 'PIN:.*[A-Z]{2}-[A-Z]{2}-[A-Z]{2}' "$WORKROOT/invite.log" || true) | head -1 | awk '{print $2}')
-INVITE_ID=$( (grep -oE 'invite_id: +[0-9a-f]+' "$WORKROOT/invite.log" || true) | awk '{print $2}')
-[[ -n "$PIN" && -n "$INVITE_ID" ]] || { cat "$WORKROOT/invite.log"; fail "no PIN / invite id"; }
-pc join "$BARE" "$PIN" "$PASS_P" "$APPROVE_P" >"$WORKROOT/join.log" 2>&1 & JOIN=$!
-for _ in $(seq 1 60); do grep -q "response pushed" "$WORKROOT/join.log" 2>/dev/null && break; kill -0 $JOIN 2>/dev/null || break; sleep 0.5; done
-grep -q "response pushed" "$WORKROOT/join.log" || { cat "$WORKROOT/join.log"; fail "join never pushed"; }
-echo -n "$APPROVE" | a team approve-invite --passphrase-stdin "$INVITE_ID" >"$WORKROOT/approve.log" 2>&1 || { cat "$WORKROOT/approve.log"; fail "approve-invite"; }
-grep -q "test-iphone co-owns what you own: vip" "$WORKROOT/approve.log" || { cat "$WORKROOT/approve.log"; fail "device join did not share the Mac's protected integration"; }
-a team share-owned --with test-iphone 2>&1 | grep -q "already co-owns" || fail "share-owned is not idempotent"
+# dop-4rd: pairing makes it an admin; nothing is typed on the phone. The
+# Mac sends a signed admin-setup card (vault URL, PIN) through the inbox,
+# the phone approves it, joins, and the Mac approves the join.
+( echo -n "$APPROVE" | a phone make-admin "Test iPhone" --passphrase-stdin >"$WORKROOT/approve.log" 2>&1 ) & MKADMIN=$!
+SETUP=$("$FP" setup --state "$WORKROOT/phone.json" --wait 30s) || { cat "$WORKROOT/approve.log"; fail "no admin-setup card"; }
+read -r SETUP_URL PIN SETUP_SSH <<<"$SETUP"
+[[ ( "$SETUP_URL" == "$BARE" || "$SETUP_URL" == "file://$BARE" ) && "$PIN" =~ ^[A-Z]{2}-[A-Z]{2}-[A-Z]{2}$ && "$SETUP_SSH" == "-" ]] || fail "setup card: $SETUP"
+"$FP" answer --state "$WORKROOT/phone.json" --decision approve --wait 30s >/dev/null || fail "phone did not answer the setup card"
+pc join "$SETUP_URL" "$PIN" "$PASS_P" "$APPROVE_P" >"$WORKROOT/join.log" 2>&1 & JOIN=$!
+wait $MKADMIN || { cat "$WORKROOT/approve.log"; cat "$WORKROOT/join.log"; fail "phone make-admin"; }
+grep -q "Test iPhone is an admin" "$WORKROOT/approve.log" || { cat "$WORKROOT/approve.log"; fail "make-admin did not finish"; }
+grep -q "Test iPhone co-owns what you own: vip" "$WORKROOT/approve.log" || { cat "$WORKROOT/approve.log"; fail "device join did not share the Mac's protected integration"; }
+a team share-owned --with "Test iPhone" 2>&1 | grep -q "already co-owns" || fail "share-owned is not idempotent"
+a phone make-admin "Test iPhone" 2>&1 | grep -q "already an admin" || fail "make-admin does not see the link"
 JOIN_RC=0; wait $JOIN || JOIN_RC=$?
 [[ $JOIN_RC == 0 ]] || { cat "$WORKROOT/join.log"; fail "join exited $JOIN_RC"; }
 [[ -f "$P/dop/keys/admin.age.enc" ]] || fail "phone has no admin key of its own"
@@ -166,6 +173,15 @@ pass "remote claim approved by the phone alone"
 echo "=== [K1] no session left"
 [[ ! -S "$SOCK" ]] || fail "socket left behind"
 pass "locked"
+
+echo "=== [R1] removing the phone removes its admin (dop-4rd)"
+echo -n "$PASS" | a admin login --passphrase-stdin >/dev/null
+a team list 2>&1 | grep -q "Test iPhone" || fail "phone admin missing from team list before removal"
+echo -n "$APPROVE" | a phone remove "Test iPhone" --passphrase-stdin >"$WORKROOT/rm.log" 2>&1 || { cat "$WORKROOT/rm.log"; fail "phone remove"; }
+grep -q "Test iPhone removed" "$WORKROOT/rm.log" || { cat "$WORKROOT/rm.log"; fail "admin entry not removed with the phone"; }
+grep -q "no longer co-owner" "$WORKROOT/rm.log" || { cat "$WORKROOT/rm.log"; fail "co-ownership not dropped"; }
+a team list 2>&1 | grep -q "Test iPhone" && fail "phone admin still in team list"
+pass "phone, its admin entry and co-ownership removed together"
 
 echo ""
 echo "phone admin e2e: PASS"

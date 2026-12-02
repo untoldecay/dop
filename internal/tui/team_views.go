@@ -280,7 +280,15 @@ func (v *teamListView) load() tea.Msg {
 			return pending[i].CreatedAt.After(pending[j].CreatedAt)
 		})
 	}
-	msg := teamListLoadedMsg{admins: vlt.Admins, pending: pending, mine: map[string]bool{}}
+	// A paired phone's own admin is a device, not a teammate: it shows
+	// under Devices (dop-4rd).
+	admins := map[string]vault.Admin{}
+	for name, a := range vlt.Admins {
+		if !vlt.IsPhoneAdmin(name) {
+			admins[name] = a
+		}
+	}
+	msg := teamListLoadedMsg{admins: admins, pending: pending, mine: map[string]bool{}}
 	if v.client != nil {
 		if st, err := v.client.Status(); err == nil && st.AdminPubkey != "" {
 			msg.myPub = st.AdminPubkey

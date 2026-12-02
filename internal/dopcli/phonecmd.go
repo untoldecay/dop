@@ -36,7 +36,8 @@ const phoneUsage = `usage:
   dop phone pair [--relay URL] [--name LABEL]   pair a phone (QR + link; needs the approval passphrase)
   dop phone list                                 list paired phones
   dop phone remove <id|name>                     unpair a phone (needs the approval passphrase)
-  dop phone test [<id|name>] [--wait 5m]         send a test card, wait for the signed answer`
+  dop phone test [<id|name>] [--wait 5m]         send a test card, wait for the signed answer
+  dop phone make-admin <id|name>                 make a paired phone an admin of its own (the pair flow runs it)`
 
 func runPhone(args []string) int {
 	if len(args) == 0 {
@@ -52,6 +53,8 @@ func runPhone(args []string) int {
 		return runPhoneRemove(args[1:])
 	case "test":
 		return runPhoneTest(args[1:])
+	case "make-admin":
+		return runPhoneMakeAdmin(args[1:])
 	case "__store-pairing":
 		return runPhoneStorePairing()
 	case "help", "-h", "--help":
@@ -356,8 +359,27 @@ func runPhoneRemove(args []string) int {
 		return fail(err)
 	}
 	delete(v.Phones, id)
+	// dop-4rd — a phone that is an admin leaves the team with its
+	// pairing: its deploy key, its admin entry, its co-ownership.
+	mkey, m := v.PhoneMachine(id)
+	if mkey != "" {
+		m.Phone = ""
+		v.Machines[mkey] = m
+	}
 	if err := saveVaultViaDaemon(client, paths, vaultPath, v); err != nil {
 		return fail(err)
+	}
+	if m.DeployKey != "" {
+		if err := ghDeleteDeployKey(m.DeployKey); err != nil {
+			fmt.Fprintf(os.Stderr, "dop phone remove: deploy key %s: %v — delete it on GitHub (repo Settings › Deploy keys)\n", m.DeployKey, err)
+		} else {
+			fmt.Fprintf(os.Stderr, "dop phone remove: deploy key removed from GitHub\n")
+		}
+	}
+	if m.Admin != "" {
+		if rc := runTeamRemove([]string{"--name", m.Admin, "--force"}); rc != 0 {
+			fmt.Fprintf(os.Stderr, "dop phone remove: the phone's admin entry %s is still in the team: dop team remove --name %s --force\n", m.Admin, m.Admin)
+		}
 	}
 	audit.Append(paths, audit.Event{Kind: audit.EventPhoneRemoved, Subject: p.Name, Extra: map[string]string{"device_id": id}})
 	// Nothing to tell the relay: it only knows the device, and the

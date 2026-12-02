@@ -103,6 +103,34 @@ type Machine struct {
 	Admin         string    `yaml:"admin,omitempty"`          // team entry of a separate identity
 	Ed25519Pubkey string    `yaml:"ed25519_pubkey,omitempty"` // a separate identity's key
 	Invite        string    `yaml:"invite,omitempty"`         // the machine invite it joined through
+	// dop-4rd — a paired phone that is also an admin: its device id in
+	// Phones, and the deploy key it reads the vault with
+	// ("github.com/<owner>/<repo>#<key id>"). Shown under Devices, not Team.
+	Phone     string `yaml:"phone,omitempty"`
+	DeployKey string `yaml:"deploy_key,omitempty"`
+}
+
+// PhoneMachine is the machine record of the admin behind a paired
+// phone (dop-4rd): its key in Machines, or "" when the phone is not an
+// admin.
+func (v *Vault) PhoneMachine(deviceID string) (string, Machine) {
+	for k, m := range v.Machines {
+		if deviceID != "" && m.Phone == deviceID {
+			return k, m
+		}
+	}
+	return "", Machine{}
+}
+
+// IsPhoneAdmin reports whether team entry name is a paired phone's own
+// admin: it belongs under Devices, not with the teammates.
+func (v *Vault) IsPhoneAdmin(name string) bool {
+	for _, m := range v.Machines {
+		if m.Phone != "" && m.Admin == name {
+			return true
+		}
+	}
+	return false
 }
 
 // MachineOwner is the admin key whose machines pub belongs with: the
